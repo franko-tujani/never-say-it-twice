@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import shutil
 import unittest
 
-from tests.support import make_project, run_hook, temp_dir
+from tests.support import SCRIPTS, make_project, run_hook, temp_dir
 
 
 class FailOpenTest(unittest.TestCase):
@@ -24,6 +25,16 @@ class FailOpenTest(unittest.TestCase):
     def test_garbage_stdin_is_silent(self):
         code, out, _ = run_hook("PreToolUse", {}, self.project, self.data, stdin="not json")
         self.assertEqual((code, out), (0, None))
+        self.assertFalse((self.data / "errors.log").exists())
+
+    def test_import_error_logs_and_is_silent(self):
+        scripts = temp_dir(self) / "scripts"
+        shutil.copytree(str(SCRIPTS), str(scripts), ignore=shutil.ignore_patterns("__pycache__"))
+        (scripts / "nsitlib" / "events.py").write_text("def broken(:\n")
+        code, out, err = run_hook("PreToolUse", {}, self.project, self.data,
+                                  script=scripts / "nsit.py")
+        self.assertEqual((code, out, err), (0, None, ""))
+        self.assertIn("SyntaxError", (self.data / "errors.log").read_text())
 
 
 if __name__ == "__main__":

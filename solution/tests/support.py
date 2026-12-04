@@ -54,9 +54,10 @@ def _env(project: Path, data: Path, extra: Optional[Dict[str, str]] = None) -> D
 
 def run_hook(event: str, payload: dict, project: Path, data: Path,
              env: Optional[Dict[str, str]] = None,
-             stdin: Optional[str] = None) -> Tuple[int, Optional[dict], str]:
+             stdin: Optional[str] = None,
+             script: Optional[Path] = None) -> Tuple[int, Optional[dict], str]:
     proc = subprocess.run(
-        [sys.executable, str(NSIT), event],
+        [sys.executable, str(script or NSIT), event],
         input=json.dumps(payload) if stdin is None else stdin,
         capture_output=True, text=True, env=_env(project, data, env), cwd=str(project),
     )
