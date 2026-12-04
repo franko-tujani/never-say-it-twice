@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Optional
 from .hookio import context, data_dir, deny
 from .match import command_matches, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
+from .secrets import find_secret, is_instruction_file
 from .state import SessionState, prune_sessions
 
 Handler = Callable[[dict, Path], Optional[dict]]
@@ -87,13 +88,44 @@ def _mark_shown(payload: dict, rules: List[Rule]) -> None:
     state.save()
 
 
+def _written_texts(tool_name: str, tool_input: dict) -> List[str]:
+    """The new text a Write, Edit or MultiEdit puts into a file."""
+    if tool_name == "Write":
+        texts = [tool_input.get("content")]
+    elif tool_name == "Edit":
+        texts = [tool_input.get("new_string")]
+    elif tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        texts = [e.get("new_string") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
+    else:
+        texts = []
+    return [t for t in texts if isinstance(t, str)]
+
+
+def _secret_in_instruction_file(payload: dict, root: Path) -> Optional[str]:
+    """A deny reason when this edit would put a secret into CLAUDE.md or a rule file."""
+    tool_name = payload.get("tool_name") or ""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    rel = edited_path(tool_name, tool_input, root)
+    if rel is None or not is_instruction_file(rel):
+        return None
+    for text in _written_texts(tool_name, tool_input):
+        label = find_secret(text, root)
+        if label:
+            return "nsit: remove the secret value (%s); describe where it lives instead." % label
+    return None
+
+
 def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
     contexts: List[str] = []
-    deny_reason = None
-    blocking = [r for r in _broken_rules(payload, root) if r.block]
-    if blocking:
-        deny_reason = _blocked_reason(blocking[0])
-    else:
+    deny_reason = _secret_in_instruction_file(payload, root)
+    if not deny_reason:
+        blocking = [r for r in _broken_rules(payload, root) if r.block]
+        if blocking:
+            deny_reason = _blocked_reason(blocking[0])
+    if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
             contexts += [_reminder(r) for r in reminders]

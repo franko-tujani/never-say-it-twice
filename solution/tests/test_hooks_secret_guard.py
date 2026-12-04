@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import unittest
+
+from tests import support
+
+VALUE = "abcd" + "1234efgh"
+TOKEN = "ghp_" + "A" * 36
+
+
+class SecretGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.project = support.make_project(self, {".env": "API_KEY=%s\n" % VALUE, "CLAUDE.md": "# Project\n"})
+        self.data = support.temp_dir(self)
+
+    def hook(self, event, tool, tool_input, extra=None):
+        payload = {"session_id": "s1", "hook_event_name": event, "tool_name": tool,
+                   "tool_input": tool_input, "cwd": str(self.project)}
+        payload.update(extra or {})
+        code, out, err = support.run_hook(event, payload, self.project, self.data)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def pre(self, tool, tool_input):
+        return self.hook("PreToolUse", tool, tool_input)
+
+    def assert_denied(self, out, label):
+        decision = out["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "deny")
+        reason = decision["permissionDecisionReason"]
+        self.assertIn(label, reason)
+        self.assertNotIn(VALUE, reason)
+        self.assertNotIn(TOKEN, reason)
+
+    def test_write_rule_with_env_value_denied(self):
+        out = self.pre("Write", {"file_path": str(self.project / ".claude/learned/x.md"),
+                                 "content": "The key is %s.\n" % VALUE})
+        self.assert_denied(out, "a value from .env")
+
+    def test_edit_claude_md_with_token_denied(self):
+        out = self.pre("Edit", {"file_path": str(self.project / "CLAUDE.md"),
+                                "old_string": "# Project", "new_string": "token " + TOKEN})
+        self.assert_denied(out, "a token pattern")
+
+    def test_multiedit_checks_each_edit(self):
+        out = self.pre("MultiEdit", {"file_path": str(self.project / "CLAUDE.md"), "edits": [
+            {"old_string": "a", "new_string": "fine"},
+            {"old_string": "b", "new_string": "token " + TOKEN}]})
+        self.assert_denied(out, "a token pattern")
+
+    def test_rule_naming_a_variable_allowed(self):
+        out = self.pre("Write", {"file_path": str(self.project / ".claude/rules/db.md"),
+                                 "content": "Set DB_PASSWORD in .env.\n"})
+        self.assertIsNone(out)
+
+    def test_same_content_elsewhere_allowed(self):
+        out = self.pre("Write", {"file_path": str(self.project / "src/config.ts"), "content": VALUE})
+        self.assertIsNone(out)
+
+    @unittest.expectedFailure  # Task 8 stores failures; remove this mark there.
+    def test_failed_command_secret_never_stored(self):
+        bearer = "x" * 24
+        password = "abcd" + "1234efgh"
+        self.hook("PostToolUseFailure", "Bash",
+                  {"command": 'curl -H "Authorization: Bearer %s" https://x' % bearer},
+                  {"error": "401 Unauthorized"})
+        self.hook("PostToolUseFailure", "Bash",
+                  {"command": "DB_PASSWORD=%s ./run" % password}, {"error": "boom"})
+        files = [p for p in self.data.rglob("*") if p.is_file()]
+        self.assertTrue(any("sessions" in str(p) or p.name == "s1.json" for p in files), "no session file stored")
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(bearer, text)
+            self.assertNotIn(password, text)
+
+
+if __name__ == "__main__":
+    unittest.main()
