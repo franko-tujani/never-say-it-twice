@@ -8,7 +8,7 @@ import subprocess
 from difflib import SequenceMatcher
 from datetime import date
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from .match import command_segments, glob_to_regex
 from .rules import Rule, _header_end, load_rules
@@ -204,7 +204,8 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     return reasons
 
 
-def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[str]:
+def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, str]]:
+    """(item, claimed path) of each backticked path that is neither at the root nor next to the file."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -221,8 +222,24 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[s
             for token in BACKTICKED.findall(lines[number]):
                 claimed = _claimed_file(token, root)
                 if claimed and not (root / claimed).exists() and not (path.parent / claimed).exists():
-                    items.append("%s:%d: `%s` doesn't exist" % (rel, number + 1, token))
+                    items.append(("%s:%d: `%s` doesn't exist" % (rel, number + 1, token), claimed))
     return items
+
+
+def _path_tails(files: List[str]) -> Set[str]:
+    """Every listed file and directory, and each tail of them that starts after a "/".
+
+    `src/a/b.rs` gives `src/a/b.rs`, `a/b.rs`, `b.rs`, and the directories `src/a`, `a`, `src`."""
+    tails: Set[str] = set()
+    folders: Set[str] = set()
+    for f in files:
+        parts = f.split("/")
+        tails.update("/".join(parts[i:]) for i in range(len(parts)))
+        folders.update("/".join(parts[:j]) for j in range(1, len(parts)))
+    for folder in folders:
+        parts = folder.split("/")
+        tails.update("/".join(parts[i:]) for i in range(len(parts)))
+    return tails
 
 
 def _claimed_file(token: str, root: Path) -> Optional[str]:
@@ -230,8 +247,8 @@ def _claimed_file(token: str, root: Path) -> Optional[str]:
     if " " in token or "://" in token or token[0] in "-$@~/" or any(c in token for c in GLOB_CHARS + "()="):
         return None
     token = re.split(r"#|:\d", token, maxsplit=1)[0]
-    if not token:
-        return None
+    if not token or FILE_EXTENSION.fullmatch(token.rsplit("/", 1)[-1]):
+        return None  # nothing, or only an extension such as `.rs`
     ext = FILE_EXTENSION.search(token.rstrip("/") if token.endswith("/") else token)
     extension = ext.group(0)[1:] if ext and not token.endswith("/") else ""
     if "/" not in token:
@@ -242,16 +259,28 @@ def _claimed_file(token: str, root: Path) -> Optional[str]:
     return None
 
 
-def stale_lines(root: Path, rules: Optional[List[Rule]] = None) -> List[str]:
-    """Backticked paths in CLAUDE.md and rule bodies that name no file."""
+def stale_lines(root: Path, rules: Optional[List[Rule]] = None,
+                files: Optional[List[str]] = None) -> List[str]:
+    """Backticked paths in CLAUDE.md and rule bodies that name no file.
+
+    A path counts as present when it is at the root, next to the file that names it, or is the
+    tail of a project file or directory: `lib.rs` for `app/src/lib.rs`."""
     if rules is None:
         rules = load_rules(root)[0]
-    items: List[str] = []
+    missing: List[Tuple[str, str]] = []
     for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
-        items += _stale_tokens(root / rel, root, rel, skip_header=False)
+        missing += _stale_tokens(root / rel, root, rel, skip_header=False)
     for rule in rules:
-        items += _stale_tokens(rule.path, root, rule.rel, skip_header=True)
-    return items
+        missing += _stale_tokens(rule.path, root, rule.rel, skip_header=True)
+    if not missing:
+        return []
+    tails = _path_tails(project_files(root) if files is None else files)
+    return [item for item, claimed in missing
+            if _strip_dot_slash(claimed).rstrip("/") not in tails]
+
+
+def _strip_dot_slash(path: str) -> str:
+    return path[2:] if path.startswith("./") else path
 
 
 # --- duplicates and length ---------------------------------------------------
@@ -269,7 +298,9 @@ def _normalise(text: str) -> str:
 
 
 def _claude_md_candidates(root: Path, rel: str) -> List[Tuple[str, str]]:
-    """(label, normalised text) of each prose line of a CLAUDE.md: no fences, no headings."""
+    """(label, normalised text) of each prose line of a CLAUDE.md.
+
+    Not prose: fenced code, headings, HTML comments and table rows."""
     try:
         lines = (root / rel).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -278,7 +309,7 @@ def _claude_md_candidates(root: Path, rel: str) -> List[Tuple[str, str]]:
     for number, line in enumerate(lines, 1):
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
-        elif not in_fence and not line.lstrip().startswith("#"):
+        elif not in_fence and not line.lstrip().startswith(("#", "<!--", "|")):
             text = BULLET.sub("", line).strip()
             if len(text) >= MIN_LINE:
                 found.append(("%s:%d" % (rel, number), _normalise(text)))
@@ -335,7 +366,7 @@ def housekeeping(root: Path, today: date) -> Optional[str]:
     stale = [r.rel + ": " + why for r in rules for why in stale_rule(r, root, files)]
     sections: List[Tuple[str, List[str]]] = [
         ("Ended:", [r.rel + ": " + why for r in rules for why in [ended(r, root, today)] if why]),
-        ("Stale:", stale + stale_lines(root, rules)),
+        ("Stale:", stale + stale_lines(root, rules, files)),
         ("Duplicates:", duplicates(root, rules)),
         ("Long:", long_claude_md(root)),
         ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable]),

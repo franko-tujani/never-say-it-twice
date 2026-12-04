@@ -35,6 +35,14 @@ class SessionStartCleanTest(unittest.TestCase):
             ".claude/rules/pm.md": "---\npaths: [\"*\"]\n---\nUse pnpm not npm for installing packages\n"})
         self.assertNotIn("Duplicates:", start(self, p))
 
+    def test_html_comments_and_table_rows_not_candidates(self):
+        p = make_project(self, {"CLAUDE.md": "<!-- DO NOT EDIT below this line -->\n"
+                                             "| Command | What it does here |\n"
+                                             "Some prose in between.\n"
+                                             "<!-- DO NOT EDIT below this line -->\n"
+                                             "| Command | What it does here |\n"})
+        self.assertNotIn("Duplicates:", start(self, p))
+
     def test_long_claude_md(self):
         p = make_project(self, {"CLAUDE.md": "".join("line %d\n" % i for i in range(201))})
         text = start(self, p)

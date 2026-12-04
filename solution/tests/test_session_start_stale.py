@@ -81,6 +81,15 @@ class SessionStartStaleTest(unittest.TestCase):
         self.assertIn(".claude/rules/r.md:4: `gone/b.py` doesn't exist", text)
         self.assertNotIn("src/a.py", text)
 
+    def test_basename_and_nested_tail_paths_exist(self):
+        p = make_project(self, {"app/src/lib.rs": "x", "app/src/services/x.rs": "x", "CLAUDE.md": (
+            "Entry is `lib.rs`; sync lives in `services/x.rs` and `services/`.\n"
+            "Mind `.rs` files. Gone: `services/y.rs`.\n")})
+        text = start(self, p)
+        for present in ("lib.rs", "services/x.rs", "`services/`", "`.rs`"):
+            self.assertNotIn(present, text)
+        self.assertIn("CLAUDE.md:2: `services/y.rs` doesn't exist", text)
+
 
 if __name__ == "__main__":
     unittest.main()
