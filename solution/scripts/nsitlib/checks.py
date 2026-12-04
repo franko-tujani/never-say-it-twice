@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .match import command_segments, path_matches
+from .match import command_segments, glob_to_regex
 from .rules import Rule, _header_end, load_rules
 
 NOTE_INTRO = ("nsit housekeeping. Bring these to the person as one proposal early in this session; "
@@ -111,6 +111,9 @@ MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.MULTILINE)
 BACKTICKED = re.compile(r"`([^`\n]+)`")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,6}$")
 GLOB_CHARS = "<>*?[{"
+COMMON_EXTENSIONS = {"md", "txt", "json", "yaml", "yml", "toml", "js", "ts", "tsx", "jsx", "py", "go",
+                     "rs", "rb", "java", "cs", "sh", "sql", "css", "scss", "html", "env", "lock",
+                     "cfg", "ini", "xml"}
 
 
 def project_files(root: Path) -> List[str]:
@@ -181,7 +184,8 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     if rule.paths and files is None:
         files = project_files(root)
     for glob in rule.paths:
-        if not any(path_matches([glob], f) for f in files or []):
+        matcher = glob_to_regex(glob)
+        if not any(matcher.match(f) for f in files or []):
             reasons.append('paths "%s" match no file' % glob)
     for entry in rule.commands + rule.breaks_run:
         for segment in command_segments(entry):
@@ -206,16 +210,27 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[s
             in_fence = not in_fence
         elif not in_fence:
             for token in BACKTICKED.findall(lines[number]):
-                if _claims_a_file(token) and not (root / token).exists() \
-                        and not (path.parent / token).exists():
+                claimed = _claimed_file(token, root)
+                if claimed and not (root / claimed).exists() and not (path.parent / claimed).exists():
                     items.append("%s:%d: `%s` doesn't exist" % (rel, number + 1, token))
     return items
 
 
-def _claims_a_file(token: str) -> bool:
-    if " " in token or "://" in token or token[0] in "-$@~" or any(c in token for c in GLOB_CHARS):
-        return False
-    return "/" in token or bool(FILE_EXTENSION.search(token))
+def _claimed_file(token: str, root: Path) -> Optional[str]:
+    """The path a backticked token claims to name, or None when it reads as prose or code."""
+    if " " in token or "://" in token or token[0] in "-$@~/" or any(c in token for c in GLOB_CHARS + "()="):
+        return None
+    token = re.split(r"#|:\d", token, maxsplit=1)[0]
+    if not token:
+        return None
+    ext = FILE_EXTENSION.search(token.rstrip("/") if token.endswith("/") else token)
+    extension = ext.group(0)[1:] if ext and not token.endswith("/") else ""
+    if "/" not in token:
+        return token if extension.lower() in COMMON_EXTENSIONS else None
+    first = token.split("/", 1)[0]
+    if token.endswith("/") or (extension and re.search("[A-Za-z]", extension)) or (root / first).is_dir():
+        return token
+    return None
 
 
 def stale_lines(root: Path, rules: Optional[List[Rule]] = None) -> List[str]:

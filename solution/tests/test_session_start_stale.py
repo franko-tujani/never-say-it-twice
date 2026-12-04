@@ -64,6 +64,16 @@ class SessionStartStaleTest(unittest.TestCase):
         self.assertNotIn("README", text)
         self.assertNotIn("fence.ts", text)
 
+    def test_prose_tokens_not_reported(self):
+        p = make_project(self, {"src/a.py": "x", "CLAUDE.md": (
+            "Send `application/json`, use `and/or`, call `/api/users`, see `os.path`.\n"
+            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` and `src/old/` do not.\n")})
+        text = start(self, p)
+        for prose in ("application/json", "and/or", "/api/users", "os.path", "src/a.py"):
+            self.assertNotIn(prose, text)
+        self.assertIn("CLAUDE.md:2: `src/b.py:12` doesn't exist", text)
+        self.assertIn("CLAUDE.md:2: `src/old/` doesn't exist", text)
+
     def test_backticked_path_in_rule_body_and_existing(self):
         p = make_project(self, {"src/a.py": "x",
                                 ".claude/rules/r.md": "---\nnote: 1\n---\nSee `src/a.py` and `gone/b.py`.\n"})
