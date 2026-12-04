@@ -43,6 +43,16 @@ class FailureLearningTest(unittest.TestCase):
         self.assertIn("npm run test:unit", text)
         self.assertIsNone(self.succeed("npm run test:unit"))
 
+    def test_same_command_passing_resolves_silently(self):
+        self.fail("npm test")
+        self.assertIsNone(self.succeed("npm test"))
+        self.assertIsNone(self.succeed("npm run test:unit"))
+
+    def test_fix_matched_by_last_token(self):
+        self.fail("make build")
+        text = self.context_of(self.succeed("cargo build"))
+        self.assertIn("earlier `make build` failed", text)
+
     def test_unrelated_success_silent(self):
         self.fail("npm test")
         self.assertIsNone(self.succeed("git status"))

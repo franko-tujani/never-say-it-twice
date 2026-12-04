@@ -185,15 +185,24 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
     fp = fingerprint(safe)
     last = _last_token(safe)
     state = SessionState.load(data_dir(), payload.get("session_id"))
+    changed = False
     for failure in state.failures:
         failed_fp = failure.get("fp", "")
+        if failure.get("resolved"):
+            continue
+        if failed_fp == fp:
+            failure["resolved"] = True  # the same command passed on retry: nothing to learn
+            changed = True
+            continue
         related = failed_fp.split()[:1] == fp.split()[:1] or (last and failure.get("last") == last)
-        if failure.get("resolved") or failed_fp == fp or not related:
+        if not related:
             continue
         failure["resolved"] = True
         state.save()
         return ("nsit: earlier `%s` failed and `%s` worked. If that's how this project works, "
                 "propose a rule (remember skill)." % (failure.get("cmd", ""), safe[:200]))
+    if changed:
+        state.save()
     return None
 
 
