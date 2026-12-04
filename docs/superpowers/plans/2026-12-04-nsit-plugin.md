@@ -276,7 +276,7 @@ Expected: the push succeeds, and the branch shows on GitHub.
 
 - [ ] **Step 1: Write the failing unit tests:**
   - `test_patterns`:
-    - matched: `"sk-ant-" + "a"*30`, `"ghp_" + "A"*36`, `"AKIA" + "B"*16`, `"Bearer " + "x"*24`, `"postgres://u:pw@host/db"`
+    - matched: `"sk-ant-" + "a"*30`, `"ghp_" + "A"*36`, `"AKIA" + "B"*16`, `"Bearer " + "x"*24`, a postgres URL with a user and password
     - not matched: `"use pnpm, not npm"`, `"see https://example.com/docs"`
   - `test_env_values_and_scrub`: `.env` holds `API_KEY="abcd1234efgh"` and `SHORT=abc`; `.env.example` holds `X=zzzzzzzzzz` → `env_values == {"abcd1234efgh"}`. `scrub("key abcd1234efgh here")` → `"key [secret] here"`.
 - [ ] **Step 2: Write the failing integration tests:**
