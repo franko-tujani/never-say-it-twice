@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import fnmatch
+import json
+import os
+import re
 import subprocess
 from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .rules import Rule, load_rules
+from .match import command_segments, path_matches
+from .rules import Rule, _header_end, load_rules
 
 NOTE_INTRO = ("nsit housekeeping. Bring these to the person as one proposal early in this session; "
               "change nothing without a yes:")
@@ -95,13 +100,145 @@ def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
     return None
 
 
+# --- stale rules and lines ---------------------------------------------------
+
+MAX_WALKED_FILES = 20000
+NODE_MANAGERS = ("npm", "pnpm", "yarn")
+NODE_SHORTCUTS = ("test", "start", "build")
+NODE_BUILTINS = {"install", "add", "remove", "i", "ci", "exec", "dlx", "x", "why", "publish",
+                 "init", "create", "update", "upgrade", "link"}
+MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.MULTILINE)
+BACKTICKED = re.compile(r"`([^`\n]+)`")
+FILE_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,6}$")
+GLOB_CHARS = "<>*?[{"
+
+
+def project_files(root: Path) -> List[str]:
+    """Relative POSIX paths of the project's files: git's view, else a capped walk."""
+    listed = _git(root, "ls-files", "-z", "-co", "--exclude-standard")
+    if listed is not None and listed.returncode == 0:
+        return [f for f in listed.stdout.split("\0") if f]
+    found: List[str] = []
+    for folder, dirs, names in os.walk(str(root)):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+        for name in names:
+            found.append((Path(folder) / name).relative_to(root).as_posix())
+        if len(found) >= MAX_WALKED_FILES:
+            break
+    return found
+
+
+def _package_scripts(root: Path) -> Optional[List[str]]:
+    """Script names of the root package.json; None when there is none to judge by."""
+    try:
+        scripts = json.loads((root / "package.json").read_text(encoding="utf-8")).get("scripts")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return list(scripts) if isinstance(scripts, dict) else []
+
+
+def _node_script_name(words: List[str]) -> Optional[str]:
+    """The package.json script a `npm|pnpm|yarn ...` command runs, or None."""
+    if words[0] not in NODE_MANAGERS or len(words) < 2:
+        return None
+    if words[1] == "run":
+        return words[2] if len(words) > 2 else None
+    if words[1] in NODE_SHORTCUTS:
+        return words[1]
+    if words[0] != "npm" and words[1] not in NODE_BUILTINS and not words[1].startswith("-"):
+        return words[1]
+    return None
+
+
+def _stale_segment(segment: str, root: Path) -> Optional[str]:
+    words = segment.split()
+    if not words:
+        return None
+    name = _node_script_name(words)
+    if name is not None:
+        scripts = _package_scripts(root)
+        if scripts is not None and not any(fnmatch.fnmatchcase(s, name) for s in scripts):
+            return 'command "%s" names no package.json script' % segment
+    if words[0] == "make" and (root / "Makefile").is_file():
+        target = next((w for w in words[1:] if not w.startswith("-") and "=" not in w), None)
+        if target is not None:
+            targets = MAKE_TARGET.findall((root / "Makefile").read_text(encoding="utf-8", errors="replace"))
+            if not any(fnmatch.fnmatchcase(t, target) for t in targets):
+                return 'make target "%s" doesn\'t exist' % target
+    script = None
+    if words[0].startswith("./"):
+        script = words[0]
+    elif words[0] in ("bash", "python3") and len(words) > 1 and not words[1].startswith("-"):
+        script = words[1]
+    if script and not any(c in script for c in GLOB_CHARS) and not (root / script).exists():
+        return 'file "%s" doesn\'t exist' % script
+    return None
+
+
+def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> List[str]:
+    """Reasons the rule's paths or commands point at things that no longer exist."""
+    reasons = []
+    if rule.paths and files is None:
+        files = project_files(root)
+    for glob in rule.paths:
+        if not any(path_matches([glob], f) for f in files or []):
+            reasons.append('paths "%s" match no file' % glob)
+    for entry in rule.commands + rule.breaks_run:
+        for segment in command_segments(entry):
+            reason = _stale_segment(segment, root)
+            if reason:
+                reasons.append(reason)
+    return reasons
+
+
+def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    start = 0
+    if skip_header:
+        end = _header_end(lines)
+        start = end + 1 if end is not None else 0
+    items, in_fence = [], False
+    for number in range(start, len(lines)):
+        if lines[number].lstrip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence:
+            for token in BACKTICKED.findall(lines[number]):
+                if _claims_a_file(token) and not (root / token).exists() \
+                        and not (path.parent / token).exists():
+                    items.append("%s:%d: `%s` doesn't exist" % (rel, number + 1, token))
+    return items
+
+
+def _claims_a_file(token: str) -> bool:
+    if " " in token or "://" in token or token[0] in "-$@~" or any(c in token for c in GLOB_CHARS):
+        return False
+    return "/" in token or bool(FILE_EXTENSION.search(token))
+
+
+def stale_lines(root: Path, rules: Optional[List[Rule]] = None) -> List[str]:
+    """Backticked paths in CLAUDE.md and rule bodies that name no file."""
+    if rules is None:
+        rules = load_rules(root)[0]
+    items: List[str] = []
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        items += _stale_tokens(root / rel, root, rel, skip_header=False)
+    for rule in rules:
+        items += _stale_tokens(rule.path, root, rule.rel, skip_header=True)
+    return items
+
+
 def housekeeping(root: Path, today: date) -> Optional[str]:
     """The note for session start, or None when there is nothing to bring up."""
     rules, unreadable = load_rules(root)
-    # Tasks 11-12 fill Stale, Duplicates and Long; empty sections are skipped.
+    # Task 12 fills Duplicates and Long; empty sections are skipped.
+    files = project_files(root) if any(r.paths for r in rules) else None
+    stale = [r.rel + ": " + why for r in rules for why in stale_rule(r, root, files)]
     sections: List[Tuple[str, List[str]]] = [
         ("Ended:", [r.rel + ": " + why for r in rules for why in [ended(r, root, today)] if why]),
-        ("Stale:", []),
+        ("Stale:", stale + stale_lines(root, rules)),
         ("Duplicates:", []),
         ("Long:", []),
         ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable]),
