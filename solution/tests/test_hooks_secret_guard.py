@@ -57,6 +57,19 @@ class SecretGuardTest(unittest.TestCase):
         out = self.pre("Write", {"file_path": str(self.project / "src/config.ts"), "content": VALUE})
         self.assertIsNone(out)
 
+    def test_bash_append_secret_to_claude_md_denied(self):
+        out = self.pre("Bash", {"command": 'echo "key is %s" >> CLAUDE.md' % VALUE})
+        self.assert_denied(out, "a value from .env")
+
+    def test_bash_append_plain_text_to_claude_md_allowed(self):
+        out = self.pre("Bash", {"command": 'echo "use make unit" >> CLAUDE.md'})
+        self.assertIsNone(out)
+
+    def test_bash_secret_elsewhere_not_guarded(self):
+        self.assertIsNone(self.pre("Bash", {"command": 'echo "%s" > src/config.txt' % VALUE}))
+        self.assertIsNone(self.pre("Bash", {"command": 'echo "%s" > /tmp/x' % VALUE}))
+        self.assertIsNone(self.pre("Bash", {"command": 'echo "%s"' % VALUE}))
+
     def test_failed_command_secret_never_stored(self):
         bearer = "x" * 24
         password = "abcd" + "1234efgh"

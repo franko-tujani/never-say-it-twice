@@ -116,19 +116,33 @@ def _written_texts(tool_name: str, tool_input: dict) -> List[str]:
     return [t for t in texts if isinstance(t, str)]
 
 
+def _secret_reason(label: str) -> str:
+    return "nsit: remove the secret value (%s); describe where it lives instead." % label
+
+
 def _secret_in_instruction_file(payload: dict, root: Path) -> Optional[str]:
-    """A deny reason when this edit would put a secret into CLAUDE.md or a rule file."""
+    """A deny reason when this edit or shell write would put a secret into CLAUDE.md or a rule file."""
     tool_name = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
+    if tool_name == "Bash":
+        command = tool_input.get("command")
+        if not isinstance(command, str):
+            return None
+        cwd = payload.get("cwd")
+        cwd_path = Path(cwd) if isinstance(cwd, str) and cwd else None
+        if not any(is_instruction_file(rel) for rel in bash_written_paths(command, root, cwd_path)):
+            return None
+        label = find_secret(command, root)
+        return _secret_reason(label) if label else None
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or not is_instruction_file(rel):
         return None
     for text in _written_texts(tool_name, tool_input):
         label = find_secret(text, root)
         if label:
-            return "nsit: remove the secret value (%s); describe where it lives instead." % label
+            return _secret_reason(label)
     return None
 
 

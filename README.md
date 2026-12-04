@@ -15,7 +15,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
 | Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
-Nothing is written without your yes. Session-start findings come as one proposal, not a stream of messages.
+No rule or CLAUDE.md line is written without your yes. The hooks do update `broken:` counts and session state on their own. Session-start findings come as one proposal, not a stream of messages.
 
 ## Install
 
@@ -95,13 +95,15 @@ The judgement lives in the `remember` skill (`solution/skills/remember/SKILL.md`
 
 ## Blocks, and how to lift one
 
-A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash commands that write to a frozen path: output redirects, `tee`, `sed -i` and `perl -i`, `rm`, `mv`, `cp`, `install`, `ln`, `truncate`, `touch` and `chmod`. The deny message is the rule's text and why, then "To lift it, the person edits or deletes `.claude/rules/<slug>.md`".
+A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash commands that write to a frozen path: output redirects, `tee`, `sed -i` and `perl -i`, `rm`, `mv`, `cp`, `install`, `ln`, `truncate`, `touch` and `chmod`. The deny message starts "nsit: this breaks a project rule.", shows the rule's text and its Why line, and ends "To lift it, the person edits or deletes <rule file>." (a command-only rule lives in `.claude/learned/`).
+
+Known limit: a block sees the edit tools and the listed shell write forms only; an interpreter one-liner, a build script or a git checkout can still change a frozen file.
 
 To lift it, set `block: false` in that rule file, or delete the file. Edits under `.claude/` never count as breaks, so lifting a block can't trip one.
 
 ## Secrets
 
-- **The guard.** A Write, Edit or MultiEdit to `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/**` or `.claude/learned/**` is denied ("nsit: remove the secret value (<what was found>); describe where it lives instead.") when the new text holds:
+- **The guard.** A Write, Edit or MultiEdit, or a Bash command writing with one of the shell forms above, to `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/**` or `.claude/learned/**` is denied ("nsit: remove the secret value (<what was found>); describe where it lives instead.") when the new text (or the command) holds:
   - a token pattern from the kit's `./check` (API keys, GitHub and npm tokens, AWS key ids, Slack tokens, private key headers, URLs carrying a user and password, bearer tokens);
   - an exact value of 8 or more characters from the project's `.env` files (the root and its immediate subfolders; `.example`, `.sample` and `.template` files are skipped);
   - a secret-looking assignment, a name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value;
@@ -109,7 +111,7 @@ To lift it, set `block: false` in that rule file, or delete the file. Edits unde
 
   The deny message names the kind of finding, never the value.
 - **Session state** holds only scrubbed command fingerprints (the first two words), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values, token patterns, secret assignments and password flags with a mask before anything is saved. Session files are pruned after 7 days.
-- **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. Basic-auth headers and user-and-password arguments outside URLs aren't detected. `CLAUDE.md` files in subfolders aren't guarded, and neither is a Bash command that appends to an instruction file.
+- **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. Basic-auth headers and user-and-password arguments outside URLs aren't detected. `CLAUDE.md` files in subfolders aren't guarded.
 
 ## No network calls
 
@@ -122,7 +124,8 @@ solution/                    the plugin
   .claude-plugin/plugin.json
   hooks/hooks.json           the five hooks
   scripts/nsit.py            entry point: hook dispatch, fail-open wrapper, CLI (broke, list, until-check)
-  scripts/nsitlib/           rules.py (parse, bump broken), match.py (globs, commands, shell writes),
+  scripts/nsitlib/           hookio.py (hook JSON in, deny and context out),
+                             rules.py (parse, bump broken), match.py (globs, commands, shell writes),
                              checks.py (ended, stale, duplicates, long), secrets.py, state.py, events.py (handlers)
   skills/remember/SKILL.md   what Claude follows to keep a rule
   commands/rules.md          /nsit:rules
@@ -138,7 +141,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-91 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
+94 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
 
 ## More
 
