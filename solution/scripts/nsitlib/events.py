@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -10,10 +11,6 @@ from .secrets import find_secret, is_instruction_file, scrub
 from .state import SessionState, fingerprint, prune_sessions
 
 Handler = Callable[[dict, Path], Optional[dict]]
-
-
-def _noop(payload: dict, root: Path) -> Optional[dict]:
-    return None
 
 
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
@@ -206,6 +203,22 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
     return None
 
 
+DECISION_WORDS = re.compile(
+    r"\b(?:don['\u2019]t|dont|do not|never|always|instead|stop|wrong|we use|from now on|until"
+    r"|because|remember|not anymore)\b|\bleave\b.{0,40}\balone\b",
+    re.IGNORECASE)
+
+NUDGE = ("nsit: this message may state a decision, correction or reason. "
+         "If it does, follow the remember skill.")
+
+
+def _user_prompt_submit(payload: dict, root: Path) -> Optional[dict]:
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str) and DECISION_WORDS.search(prompt):
+        return context("UserPromptSubmit", NUDGE)
+    return None
+
+
 def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
     contexts: List[str] = []
     fix = _fix_note(payload, root)
@@ -218,7 +231,7 @@ def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
 # Later tasks add their parts to the two handlers above or replace the other entries.
 HANDLERS: Dict[str, Handler] = {
     "SessionStart": _session_start,
-    "UserPromptSubmit": _noop,
+    "UserPromptSubmit": _user_prompt_submit,
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,
     "PostToolUseFailure": _post_tool_use_failure,
