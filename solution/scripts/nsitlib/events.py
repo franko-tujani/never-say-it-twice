@@ -34,7 +34,9 @@ def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path, cwd
             return False
         if command_matches(rule.breaks_run, command):
             return True
-        return any(not rel.startswith(".claude/") and path_matches(rule.breaks_edit, rel)
+        # "rel/" lets a directory argument (rm -rf src/checkout) hit a `src/checkout/**` glob
+        return any(not rel.startswith(".claude/")
+                   and (path_matches(rule.breaks_edit, rel) or path_matches(rule.breaks_edit, rel + "/"))
                    for rel in bash_written_paths(command, root, cwd))
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or rel.startswith(".claude/"):

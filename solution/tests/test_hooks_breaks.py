@@ -88,6 +88,11 @@ class BreaksTest(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("To lift it", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_bash_remove_of_blocked_directory_denied(self):
+        (self.project / RULE_PATH).write_text(RULE.replace("block: false", "block: true"), encoding="utf-8")
+        out = self.hook("PreToolUse", "Bash", {"command": "rm -rf src/checkout"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_bash_read_of_blocked_path_allowed(self):
         (self.project / RULE_PATH).write_text(RULE.replace("block: false", "block: true"), encoding="utf-8")
         self.assertIsNone(self.hook("PreToolUse", "Bash", {"command": "cat src/checkout/page.ts"}))

@@ -89,6 +89,8 @@ def _split_unquoted(command: str) -> List[str]:
             parts.append(current)
             current = ""
             i += 1
+        elif ch == "|" and current.endswith(">"):
+            current += ch  # `>|` is a redirect, not a pipe
         elif ch in ";|\n":
             parts.append(current)
             current = ""
@@ -138,7 +140,7 @@ def edited_path(tool_name: str, tool_input: dict, root: Path) -> Optional[str]:
     return rel_to_root(raw, root) if isinstance(raw, str) and raw else None
 
 
-_REDIRECTS = (">", ">>", "&>", "&>>")
+_REDIRECTS = (">", ">>", "&>", "&>>", ">|")
 _ARGS_ARE_PATHS = ("rm", "touch", "mv", "cp", "install", "ln")
 _IN_PLACE = re.compile(r"^-[a-zA-Z]*i|^--in-place")
 
