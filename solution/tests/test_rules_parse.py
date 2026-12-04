@@ -48,6 +48,19 @@ class ParseTest(unittest.TestCase):
         rule = load_one(self, '---\npaths:\n  - "src/api/**/*.ts"\n  - lib/**\n---\nBody\n')
         self.assertEqual(rule.paths, ["src/api/**/*.ts", "lib/**"])
 
+    def test_unindented_block_list_survives_set_fields(self):
+        rule = load_one(self, '---\npaths:\n- "src/**"\n- lib/**\nbroken: 0\n---\nBody\n')
+        self.assertEqual(rule.paths, ["src/**", "lib/**"])
+        rules.set_fields(rule, paths=["x"])
+        self.assertEqual(rule.path.read_text(), '---\npaths: ["x"]\nbroken: 0\n---\nBody\n')
+
+    def test_trailing_comments_are_ignored(self):
+        rule = load_one(self, '---\npaths: ["a#b"]  # why\nbroken: 1 # x\nowner: "a # b"\n---\nBody\n')
+        self.assertEqual(rule.paths, ["a#b"])
+        self.assertEqual(rule.broken, 1)
+        self.assertEqual(rule.fields["owner"], "a # b")
+        self.assertEqual(rules.bump_broken(rule), 2)
+
     def test_unknown_fields_kept_and_ignored(self):
         rule = load_one(self, "---\nowner: team-x\nbroken: 0\n---\nBody\n")
         rules.bump_broken(rule)

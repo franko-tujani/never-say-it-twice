@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 FENCE = "---"
 KEY_LINE = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*)$")
-ITEM_LINE = re.compile(r"^\s+-\s+(.*)$")
+ITEM_LINE = re.compile(r"^\s*-\s+(.*)$")
 
 
 class HeaderError(ValueError):
@@ -44,6 +44,19 @@ def _split_top(text: str) -> List[str]:
             start = i + 1
     parts.append(text[start:])
     return [p.strip() for p in parts if p.strip()]
+
+
+def _strip_comment(text: str) -> str:
+    """Drop a trailing ' # comment': a # after whitespace, outside quotes."""
+    quote = ""
+    for i, ch in enumerate(text):
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or text[i - 1].isspace()):
+            return text[:i].rstrip()
+    return text
 
 
 def _scalar(text: str) -> Any:
@@ -101,14 +114,14 @@ def parse_header(text: str) -> Tuple[dict, str]:
             continue
         item = ITEM_LINE.match(line.rstrip("\r\n"))
         if item and in_list:
-            fields[key].append(_scalar(item.group(1)))
+            fields[key].append(_scalar(_strip_comment(item.group(1))))
             continue
         match = KEY_LINE.match(line.rstrip("\r\n"))
         if not match:
             raise HeaderError("cannot read line: " + bare)
         key = match.group(1)
         try:
-            fields[key] = _value(match.group(2))
+            fields[key] = _value(_strip_comment(match.group(2)))
         except HeaderError as exc:
             raise HeaderError("%s (line: %s)" % (exc, bare))
         in_list = fields[key] == ""
