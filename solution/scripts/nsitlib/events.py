@@ -6,7 +6,7 @@ from typing import Callable, Dict, List, Optional
 from .hookio import context, data_dir, deny
 from .match import command_matches, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
-from .state import prune_sessions
+from .state import SessionState, prune_sessions
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -60,12 +60,44 @@ def _break_note(rule: Rule) -> str:
     return note
 
 
+def _reminder(rule: Rule) -> str:
+    text = "nsit rule (%s): %s" % (rule.rel, rule.text)
+    if rule.why:
+        text += "\nWhy: %s" % rule.why
+    until = rule.until
+    if until and until.get("when"):
+        text += "\nThis rule holds until: %s. If that may have happened, ask the person." % until["when"]
+    return text
+
+
+def _command_reminders(payload: dict, root: Path) -> List[Rule]:
+    """Rules scoped to this Bash command that this session has not been reminded of yet."""
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str) or not command.strip():
+        return []
+    state = SessionState.load(data_dir(), payload.get("session_id"))
+    return [r for r in load_rules(root)[0]
+            if r.commands and r.slug not in state.shown and command_matches(r.commands, command)]
+
+
+def _mark_shown(payload: dict, rules: List[Rule]) -> None:
+    state = SessionState.load(data_dir(), payload.get("session_id"))
+    state.shown.update(r.slug for r in rules)
+    state.save()
+
+
 def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
     contexts: List[str] = []
     deny_reason = None
     blocking = [r for r in _broken_rules(payload, root) if r.block]
     if blocking:
         deny_reason = _blocked_reason(blocking[0])
+    else:
+        reminders = _command_reminders(payload, root)
+        if reminders:
+            contexts += [_reminder(r) for r in reminders]
+            _mark_shown(payload, reminders)
     return _output("PreToolUse", contexts, deny_reason)
 
 
