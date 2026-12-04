@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import re
+from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from .checks import housekeeping
 from .hookio import context, data_dir, deny
 from .match import command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
@@ -13,9 +16,21 @@ from .state import SessionState, fingerprint, prune_sessions
 Handler = Callable[[dict, Path], Optional[dict]]
 
 
+ON_LINE = ("nsit is on: when the person states a decision, correction or reason worth keeping, "
+           "follow the remember skill. /nsit:rules lists what is kept.")
+
+
+def _today() -> date:
+    try:
+        return date.fromisoformat(os.environ.get("NSIT_TODAY", ""))
+    except ValueError:
+        return date.today()
+
+
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
-    return None
+    note = housekeeping(root, _today())
+    return context("SessionStart", (note + "\n\n" if note else "") + ON_LINE)
 
 
 def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path) -> bool:
