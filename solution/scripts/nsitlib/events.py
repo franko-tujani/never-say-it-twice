@@ -4,10 +4,10 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from .hookio import context, data_dir, deny
-from .match import command_matches, edited_path, path_matches
+from .match import command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
-from .secrets import find_secret, is_instruction_file
-from .state import SessionState, prune_sessions
+from .secrets import find_secret, is_instruction_file, scrub
+from .state import SessionState, fingerprint, prune_sessions
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -133,8 +133,75 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
     return _output("PreToolUse", contexts, deny_reason)
 
 
+def _bash_command(payload: dict) -> Optional[str]:
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str) or not command.strip():
+        return None
+    return command
+
+
+def _last_token(command: str) -> str:
+    """Last word of the last segment that is not a `cd`."""
+    real = [s for s in command_segments(command) if s.split()[:1] != ["cd"]]
+    words = real[-1].split() if real else []
+    return words[-1] if words else ""
+
+
+def _first_line(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
+    command = _bash_command(payload)
+    if command is None:
+        return None
+    safe = scrub(command, root)
+    fp = fingerprint(safe)
+    error = payload.get("error")
+    if not isinstance(error, str) or not error.strip():
+        error = str(payload.get("tool_response", ""))
+    state = SessionState.load(data_dir(), payload.get("session_id"))
+    entry = next((f for f in state.failures if f.get("fp") == fp and not f.get("resolved")), None)
+    if entry is None:
+        state.failures.append({"fp": fp, "cmd": safe[:200], "last": _last_token(safe),
+                               "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
+    else:
+        entry["count"] = entry.get("count", 1) + 1
+    state.save()
+    if entry is not None and entry["count"] == 2:
+        return _output("PostToolUseFailure", [
+            "nsit: `%s` keeps failing. Find out how this project does it, "
+            "then propose a rule (remember skill)." % safe[:200]], None)
+    return None
+
+
+def _fix_note(payload: dict, root: Path) -> Optional[str]:
+    """When this command works after a related one failed, mark that failure resolved and say so."""
+    command = _bash_command(payload)
+    if command is None:
+        return None
+    safe = scrub(command, root)
+    fp = fingerprint(safe)
+    last = _last_token(safe)
+    state = SessionState.load(data_dir(), payload.get("session_id"))
+    for failure in state.failures:
+        failed_fp = failure.get("fp", "")
+        related = failed_fp.split()[:1] == fp.split()[:1] or (last and failure.get("last") == last)
+        if failure.get("resolved") or failed_fp == fp or not related:
+            continue
+        failure["resolved"] = True
+        state.save()
+        return ("nsit: earlier `%s` failed and `%s` worked. If that's how this project works, "
+                "propose a rule (remember skill)." % (failure.get("cmd", ""), safe[:200]))
+    return None
+
+
 def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
     contexts: List[str] = []
+    fix = _fix_note(payload, root)
+    if fix:
+        contexts.append(fix)
     contexts += [_break_note(r) for r in _broken_rules(payload, root) if not r.block]
     return _output("PostToolUse", contexts, None)
 
@@ -145,5 +212,5 @@ HANDLERS: Dict[str, Handler] = {
     "UserPromptSubmit": _noop,
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,
-    "PostToolUseFailure": _noop,
+    "PostToolUseFailure": _post_tool_use_failure,
 }

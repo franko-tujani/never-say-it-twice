@@ -57,7 +57,6 @@ class SecretGuardTest(unittest.TestCase):
         out = self.pre("Write", {"file_path": str(self.project / "src/config.ts"), "content": VALUE})
         self.assertIsNone(out)
 
-    @unittest.expectedFailure  # Task 8 stores failures; remove this mark there.
     def test_failed_command_secret_never_stored(self):
         bearer = "x" * 24
         password = "abcd" + "1234efgh"
@@ -67,7 +66,7 @@ class SecretGuardTest(unittest.TestCase):
         self.hook("PostToolUseFailure", "Bash",
                   {"command": "DB_PASSWORD=%s ./run" % password}, {"error": "boom"})
         files = [p for p in self.data.rglob("*") if p.is_file()]
-        self.assertTrue(any("sessions" in str(p) or p.name == "s1.json" for p in files), "no session file stored")
+        self.assertTrue((self.data / "sessions" / "s1.json").is_file(), "no session file stored")
         for path in files:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(bearer, text)
