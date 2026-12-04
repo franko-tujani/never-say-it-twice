@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from .checks import housekeeping, today
-from .hookio import context, data_dir, deny
+from .hookio import context, data_dir, deny, log_error
 from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
@@ -20,7 +20,11 @@ ON_LINE = ("nsit is on: when the person states a decision, correction or reason 
 
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
-    note = housekeeping(root, today())
+    try:
+        note = housekeeping(root, today())
+    except Exception as exc:  # a broken check must not hide the "nsit is on" line
+        log_error(exc, "SessionStart")
+        note = None
     return context("SessionStart", (note + "\n\n" if note else "") + ON_LINE)
 
 

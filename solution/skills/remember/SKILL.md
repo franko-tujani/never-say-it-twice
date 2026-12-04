@@ -136,4 +136,7 @@ Change nothing without a yes. On yes:
 - **Long:** move the parts of `CLAUDE.md` that only apply to some files into rule files with `paths`.
 - **Unreadable:** fix the header so it matches the format above.
 
+If two kept lines or rules contradict each other, include them in the same proposal: ask which one
+holds, and remove or change the other.
+
 The person may say yes to some items and no to others: do exactly what they said yes to.
