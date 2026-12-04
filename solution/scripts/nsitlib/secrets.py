@@ -16,16 +16,21 @@ PATTERN = re.compile(
 # A value that only points at a secret ($VAR, ${VAR}, <placeholder>, or an already scrubbed one) is not one.
 NOT_A_REFERENCE = r"(?![\"']?(?:[$<]|\[secret\]))"
 
-# NAME=value where NAME says it holds a secret. Only the value (group "value") is the secret.
+# The secret part: a quoted string up to its closing quote (spaces included), else up to whitespace.
+VALUE = r"(?P<value>\"[^\"]*\"?|'[^']*'?|\S+)"
+
+# NAME=value where NAME says it holds a secret.
 ASSIGNMENT = re.compile(
-    r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=" + NOT_A_REFERENCE + r"[\"']?(?P<value>[^\s\"']+)",
+    r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=" + NOT_A_REFERENCE + VALUE,
     re.IGNORECASE,
 )
 
-# --password/--token/--secret/--api-key as "=value" or " value", and mysql-style -p<value>.
-PASSWORD_FLAG = re.compile(
-    r"(?:--(?:password|token|secret|api-key)(?:=|\s+)|(?<!\S)-p(?=\S))" + NOT_A_REFERENCE + r"(?P<value>\S+)"
-)
+# --password/--token/--secret/--api-key as "=value" or " value".
+PASSWORD_FLAG = re.compile(r"--(?:password|token|secret|api-key)(?:=|\s+)" + NOT_A_REFERENCE + VALUE)
+
+# mysql-style -p<value>. Only scrub uses it: -p is also port and preserve in docker run and cp,
+# so find_secret must not deny a rule file for mentioning those.
+ATTACHED_P = re.compile(r"(?<!\S)-p(?=\S)" + NOT_A_REFERENCE + VALUE)
 
 # Order matters for the label: the first shape that matches names the finding.
 SHAPES: List[Tuple[str, "re.Pattern[str]"]] = [
@@ -111,7 +116,7 @@ def _mask(match: "re.Match[str]") -> str:
 def scrub(text: str, root: Path) -> str:
     for value in sorted(env_values(root), key=len, reverse=True):
         text = text.replace(value, MASK)
-    for _, shape in SHAPES:
+    for shape in [shape for _, shape in SHAPES] + [ATTACHED_P]:
         text = shape.sub(_mask, text)
     return text
 

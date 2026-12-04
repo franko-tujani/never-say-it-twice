@@ -15,13 +15,14 @@ MATCHED = [
     "export API_" + "KEY=" + "abc",
     "curl --" + "token " + "abc",
     "login --" + "password=" + "abc",
-    "mysql -u root -p" + "hunter2",
 ]
 UNMATCHED = [
     "use pnpm, not npm",
     "see https://example.com/docs",
     "set DB_PASSWORD in .env",
     "npm run build -p",
+    "cp -" + "pr src dest",
+    "docker run -" + "p8080:80 img",
     "DB_" + "PASSWORD=$" + "DB_PASSWORD ./run",
     "export API_" + "KEY=${" + "API_KEY}",
     "TOKEN=" + "<your token>",
@@ -46,6 +47,17 @@ class SecretPatternsTest(unittest.TestCase):
         text = "DB_" + "PASSWORD=" + "hunter2x ./run --" + "token=" + "abc mysql -p" + "pw1"
         self.assertEqual(secrets.scrub(text, self.root),
                          "DB_PASSWORD=[secret] ./run --token=[secret] mysql -p[secret]")
+
+    def test_scrub_masks_whole_quoted_and_odd_values(self):
+        cases = {
+            'DB_' + 'PASSWORD="two words" ./run': "DB_PASSWORD=[secret] ./run",
+            "DB_" + "PASSWORD='two words' ./run": "DB_PASSWORD=[secret] ./run",
+            'run --' + 'password "a long phrase" now': "run --password [secret] now",
+            "DB_" + "PASSWORD=it's" + "fine ./run": "DB_PASSWORD=[secret] ./run",
+            "mysql -u root -p" + "hunter2": "mysql -u root -p[secret]",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(secrets.scrub(text, self.root), expected)
 
     def test_env_values_and_scrub(self):
         value = "abcd" + "1234efgh"
