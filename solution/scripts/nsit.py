@@ -16,6 +16,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 CLI: Dict[str, Callable[[List[str]], int]] = {}
 
 
+def cli_broke(args: List[str]) -> int:
+    """`nsit.py broke <slug>`: count one break of a rule; at 2 or more, propose a block."""
+    from nsitlib import hookio, rules
+    if not args:
+        sys.stderr.write("usage: nsit.py broke <slug>\n")
+        return 1
+    rule = rules.find_rule(hookio.project_root({}), args[0])
+    if rule is None:
+        sys.stderr.write("no rule named %s\n" % args[0])
+        return 1
+    count = rules.bump_broken(rule)
+    print("broken: %d" % count)
+    if count >= 2:
+        print("Propose to the person turning this rule into a block (one-word yes).")
+    return 0
+
+
+CLI["broke"] = cli_broke
+
+
 def _log_fallback(exc: BaseException, event: str) -> None:
     """Minimal errors.log writer that does not depend on nsitlib. Never raises."""
     try:
