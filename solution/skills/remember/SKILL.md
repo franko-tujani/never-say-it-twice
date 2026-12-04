@@ -128,15 +128,17 @@ commit), say once that a block can't enforce it, and propose nothing. On yes, se
 
 After a block is written, look once for a project tool that can express the same rule: a linter config
 (ESLint `no-restricted-imports` or `no-restricted-paths`, Ruff or flake8 banned imports), a pre-commit
-or CODEOWNERS-style hook config, or a test suite. If one fits, propose the check in your **next** reply,
-never the one that confirms the block, as a separate one-line proposal that names the file it changes:
+hook config, a CI grep, or a test suite. If one fits, propose the check in the next reply in this
+session that carries no other proposal (never the one that confirms the block), or not at all. It is a
+separate one-line proposal that names the file it changes:
 
 > Back this block with a check: add a `no-restricted-imports` entry to `.eslintrc.json`? yes/no
 
 - If nothing fits, say nothing. Don't suggest installing a new tool.
 - Once per block. If the person declines, don't propose it again.
 - The check encodes the same rule as the block. It never replaces the rule file, which keeps the
-  who, when, why and the end condition. Write the check only on a typed yes.
+  who, when, why and the end condition. Write the check only on a typed yes, then add one line to the rule file body:
+  `Backed by: <file> (<what entry>)`.
 
 ## Housekeeping at session start
 
@@ -144,8 +146,8 @@ When the session-start note lists **Ended**, **Stale**, **Duplicates**, **Long**
 items, bring them all to the person early as **one** proposal, a short list with what you'd do for each.
 Change nothing without a yes. On yes:
 
-- **Ended:** delete the rule file. If it was a block backed by a check, say in one line that the check
-  should go too.
+- **Ended:** delete the rule file. If the body has a `Backed by:` line, say in one line that the check
+  in that file should go too.
 - **Stale:** fix the path or command if you can tell what it became; otherwise remove the rule or line.
 - **Duplicates:** merge them into one, in place; keep the clearer wording and both reasons.
 - **Long:** move the parts of `CLAUDE.md` that only apply to some files into rule files with `paths`.
