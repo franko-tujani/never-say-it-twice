@@ -6,10 +6,11 @@ from typing import Callable, Dict, List, Optional
 
 from .checks import housekeeping, today
 from .hookio import context, data_dir, deny
-from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches
+from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
-from .state import ProjectState, SessionState, fingerprint, prune_sessions, safe_session_id
+from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
+                    safe_session_id)
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -20,6 +21,7 @@ ON_LINE = ("nsit is on: when the person states a decision, correction or reason 
 
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
+    count_session(ProjectState.load(data_dir(), root))
     note = housekeeping(root, today())
     return context("SessionStart", (note + "\n\n" if note else "") + ON_LINE)
 
@@ -158,6 +160,7 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         if reminders:
             contexts += [_reminder(r) for r in reminders]
             _mark_shown(payload, reminders)
+            record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders])
     return _output("PreToolUse", contexts, deny_reason)
 
 
@@ -293,6 +296,15 @@ def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
     return _output("PostToolUse", contexts, None)
 
 
+def _instructions_loaded(payload: dict, root: Path) -> Optional[dict]:
+    """Record that a rule file was loaded; says nothing."""
+    file_path = payload.get("file_path")
+    rel = rel_to_root(file_path, root) if isinstance(file_path, str) and file_path else None
+    if rel and rel.startswith(".claude/rules/") and rel.endswith(".md"):
+        record_hit(ProjectState.load(data_dir(), root), [Path(rel).stem])
+    return None
+
+
 # Later tasks add their parts to the two handlers above or replace the other entries.
 HANDLERS: Dict[str, Handler] = {
     "SessionStart": _session_start,
@@ -300,4 +312,5 @@ HANDLERS: Dict[str, Handler] = {
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,
     "PostToolUseFailure": _post_tool_use_failure,
+    "InstructionsLoaded": _instructions_loaded,
 }

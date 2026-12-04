@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, Iterable, List, Optional, Set
 
 from .match import command_segments
 
@@ -110,3 +110,33 @@ class ProjectState:
 
     def save(self) -> None:
         _write_json_atomic(self.path, {"counts": self.counts})
+
+
+def _int_field(entry: object, key: str) -> Optional[int]:
+    value = entry.get(key) if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def session_number(project: ProjectState) -> int:
+    return _int_field(project.counts.get("sessions"), "n") or 0
+
+
+def count_session(project: ProjectState) -> None:
+    """One more session started. `since` keeps the count before tracking began."""
+    entry = project.counts.get("sessions")
+    n = session_number(project)
+    since = _int_field(entry, "since")
+    project.counts["sessions"] = {"n": n + 1, "since": n if since is None else since}
+    project.save()
+
+
+def record_hit(project: ProjectState, slugs: Iterable[str]) -> None:
+    """Note that these rules were used in the current session; saves only when something changed."""
+    n = session_number(project)
+    changed = False
+    for slug in slugs:
+        if _int_field(project.counts.get("hit:" + slug), "session") != n:
+            project.counts["hit:" + slug] = {"session": n}
+            changed = True
+    if changed:
+        project.save()
