@@ -9,7 +9,7 @@ from .hookio import context, data_dir, deny
 from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
-from .state import SessionState, fingerprint, prune_sessions
+from .state import ProjectState, SessionState, fingerprint, prune_sessions, safe_session_id
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -196,12 +196,42 @@ def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
                                "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
     else:
         entry["count"] = entry.get("count", 1) + 1
+    cross = _cross_session_note(payload, root, fp, state)
     state.save()
+    if cross:
+        return _output("PostToolUseFailure", [cross], None)
     if entry is not None and entry["count"] == 2:
         return _output("PostToolUseFailure", [
             "nsit: `%s` keeps failing. Find out how this project does it, "
             "then propose a rule (remember skill)." % safe[:200]], None)
     return None
+
+
+CROSS_SESSION_FAILURES = 3
+
+
+def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState) -> Optional[str]:
+    """Count this failure once per session in the project state; a note once a command has failed
+    in 3 sessions and no rule covers it. Marks the note shown in `state` (the caller saves it)."""
+    if not fp:
+        return None
+    session = safe_session_id(payload.get("session_id"))
+    project = ProjectState.load(data_dir(), root)
+    entry = project.counts.get("fail:" + fp)
+    if not isinstance(entry, dict):
+        entry = {"n": 0, "last": ""}
+        project.counts["fail:" + fp] = entry
+    if entry.get("last") != session:
+        entry["n"] = entry.get("n", 0) + 1
+        entry["last"] = session
+    project.save()
+    if entry["n"] < CROSS_SESSION_FAILURES or "fail:" + fp in state.shown:
+        return None
+    if any(command_matches(rule.commands, fp) for rule in load_rules(root)[0] if rule.commands):
+        return None
+    state.shown.add("fail:" + fp)
+    return ("nsit: `%s` has failed in %d sessions. Find out how the project does it, "
+            "then propose a rule (remember skill)." % (fp, entry["n"]))
 
 
 def _fix_note(payload: dict, root: Path) -> Optional[str]:

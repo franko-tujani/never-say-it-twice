@@ -37,7 +37,7 @@ def _write_json_atomic(path: Path, data: dict) -> None:
         raise
 
 
-def _safe_session_id(session_id) -> str:
+def safe_session_id(session_id) -> str:
     if not isinstance(session_id, str):
         return "unknown"
     return re.sub(r"[^A-Za-z0-9_-]", "", session_id) or "unknown"
@@ -53,7 +53,7 @@ class SessionState:
 
     @classmethod
     def load(cls, data: Path, session_id: str) -> "SessionState":
-        path = data / "sessions" / (_safe_session_id(session_id) + ".json")
+        path = data / "sessions" / (safe_session_id(session_id) + ".json")
         raw = _read_json(path)
         shown = raw.get("shown")
         failures = raw.get("failures")
