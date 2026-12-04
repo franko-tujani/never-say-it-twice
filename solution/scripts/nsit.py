@@ -22,7 +22,7 @@ def cli_broke(args: List[str]) -> int:
     if not args:
         sys.stderr.write("usage: nsit.py broke <slug>\n")
         return 1
-    rule = rules.find_rule(hookio.project_root({}), args[0])
+    rule = rules.find_rule(hookio.cli_project_root(), args[0])
     if rule is None:
         sys.stderr.write("no rule named %s\n" % args[0])
         return 1
@@ -52,7 +52,7 @@ def _ends(rule) -> str:
 def cli_list(args: List[str]) -> int:
     """`nsit.py list`: a Markdown table of every rule in .claude/rules/ and .claude/learned/."""
     from nsitlib import checks, hookio, rules
-    root = hookio.project_root({})
+    root = hookio.cli_project_root()
     found, unreadable = rules.load_rules(root)
     if not found:
         print("No rules kept yet.")
@@ -92,7 +92,7 @@ def cli_until_check(args: List[str]) -> int:
     if len(args) != 2 or args[0] not in CHECKABLE_UNTIL:
         sys.stderr.write("usage: nsit.py until-check date|merged|exists|gone <value>\n")
         return 1
-    root = hookio.project_root({})
+    root = hookio.cli_project_root()
     probe = rules.Rule(root, "", "", {"until": {args[0]: args[1]}})
     reason = checks.ended(probe, root, checks.today())
     print("ended: " + reason if reason else "live")

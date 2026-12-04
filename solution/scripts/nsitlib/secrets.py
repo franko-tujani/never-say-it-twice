@@ -19,10 +19,15 @@ NOT_A_REFERENCE = r"(?![\"']?(?:[$<]|\[secret\]))"
 # The secret part: a quoted string up to its closing quote (spaces included), else up to whitespace.
 VALUE = r"(?P<value>\"[^\"]*\"?|'[^']*'?|\S+)"
 
-# NAME=value where NAME says it holds a secret.
-ASSIGNMENT = re.compile(
-    r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=" + NOT_A_REFERENCE + VALUE,
-    re.IGNORECASE,
+# NAME=value where NAME says it holds a secret. Scrub uses this broad form, in any case.
+SECRET_NAME = r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*="
+ASSIGNMENT = re.compile(SECRET_NAME + NOT_A_REFERENCE + VALUE, re.IGNORECASE)
+
+# The guard's narrower form, so rule files can mention flags like AUTH_MODE=mock or author=name:
+# an UPPERCASE name and a value of 8 or more characters that is not a number.
+GUARD_ASSIGNMENT = re.compile(
+    SECRET_NAME + NOT_A_REFERENCE + r"(?![\"']?[\d.]+[\"']?(?!\S))"
+    + r"(?P<value>\"[^\"]{8,}\"?|'[^']{8,}'?|\S{8,})"
 )
 
 # --password/--token/--secret/--api-key as "=value" or " value".
@@ -32,12 +37,28 @@ PASSWORD_FLAG = re.compile(r"--(?:password|token|secret|api-key)(?:=|\s+)" + NOT
 # so find_secret must not deny a rule file for mentioning those.
 ATTACHED_P = re.compile(r"(?<!\S)-p(?=\S)" + NOT_A_REFERENCE + VALUE)
 
-# Order matters for the label: the first shape that matches names the finding.
+# More scrub-only shapes, for credentials in commands that get stored when they fail.
+# curl -u user:password, --user 'user:password'
+USER_PASSWORD = re.compile(r"(?<!\S)(?:-u\s*|--user(?:=|\s+))(?P<value>\"[^\"]*:[^\"]*\"|'[^']*:[^']*'|[^\s\"']*:\S+)")
+# -H "X-Api-Key: value": a header whose name says key, token, auth, secret or cookie
+SECRET_HEADER = re.compile(
+    r"(?<!\S)(?:-H|--header)(?:=|\s*)(?P<quote>[\"'])?[\w-]*(?:key|token|auth|secret|cookie)[\w-]*:\s*"
+    r"(?P<value>(?(quote)[^\"']*|\S+))", re.IGNORECASE)
+# sshpass -p value
+SSHPASS = re.compile(r"\bsshpass\s+(?:\S+\s+)*?-p\s+" + NOT_A_REFERENCE + VALUE)
+# --body/--data/--value value, used only when the command mentions a secret (gh secret set, vault)
+SECRET_VALUE_FLAG = re.compile(r"--(?:body|data|value)(?:=|\s+)" + NOT_A_REFERENCE + VALUE)
+MENTIONS_SECRET = re.compile(r"\bsecrets?\b", re.IGNORECASE)
+
+# The guard's shapes. Order matters for the label: the first shape that matches names the finding.
 SHAPES: List[Tuple[str, "re.Pattern[str]"]] = [
     ("a token pattern", PATTERN),
-    ("a secret-looking assignment", ASSIGNMENT),
+    ("a secret-looking assignment", GUARD_ASSIGNMENT),
     ("a password flag", PASSWORD_FLAG),
 ]
+
+# Scrub masks more than the guard denies: a stored command may only lose detail.
+SCRUB_SHAPES = [PATTERN, ASSIGNMENT, PASSWORD_FLAG, ATTACHED_P, USER_PASSWORD, SECRET_HEADER, SSHPASS]
 
 MASK = "[secret]"
 MIN_ENV_VALUE = 8
@@ -77,8 +98,11 @@ def _file_values(path: Path) -> Set[str]:
             line = line[len("export "):]
         _, sep, value = line.partition("=")
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+        if value[:1] in ("\"", "'"):
+            end = value.find(value[0], 1)
+            value = value[1:end] if end > 0 else value[1:]
+        else:
+            value = re.split(r"\s#", value, maxsplit=1)[0].strip()  # an inline comment is not the value
         if sep and len(value) >= MIN_ENV_VALUE:
             values.add(value)
     return values
@@ -114,10 +138,13 @@ def _mask(match: "re.Match[str]") -> str:
 
 
 def scrub(text: str, root: Path) -> str:
+    mentions_secret = MENTIONS_SECRET.search(text) is not None  # before "[secret]" masks appear
     for value in sorted(env_values(root), key=len, reverse=True):
         text = text.replace(value, MASK)
-    for shape in [shape for _, shape in SHAPES] + [ATTACHED_P]:
+    for shape in SCRUB_SHAPES:
         text = shape.sub(_mask, text)
+    if mentions_secret:
+        text = SECRET_VALUE_FLAG.sub(_mask, text)
     return text
 
 

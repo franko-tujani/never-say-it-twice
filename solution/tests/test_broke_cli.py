@@ -24,6 +24,11 @@ class BrokeCliTest(unittest.TestCase):
         code, out, _ = run_cli(["broke", "a"], project, self.data)
         self.assertEqual((code, out.strip()), (0, "broken: 1"))
 
+    def test_finds_the_project_from_a_subfolder(self):
+        project = make_project(self, {".claude/rules/a.md": "---\nbroken: 0\n---\nA\n", "web/src/x.ts": "x"})
+        code, out, err = run_cli(["broke", "a"], project, self.data, cwd=project / "web" / "src")
+        self.assertEqual((code, out.strip()), (0, "broken: 1"), err)
+
     def test_unknown_slug_and_missing_arg_fail(self):
         project = make_project(self, {})
         self.assertEqual(run_cli(["broke", "nope"], project, self.data)[0], 1)

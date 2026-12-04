@@ -22,6 +22,19 @@ def project_root(payload: dict) -> Path:
     return Path(raw).resolve()
 
 
+def cli_project_root() -> Path:
+    """Project root for a CLI verb: $CLAUDE_PROJECT_DIR, else the nearest folder up from the cwd
+    that holds .git or .claude/ (not the home folder's user-level .claude/), else the cwd."""
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return project_root({})
+    here = Path.cwd().resolve()
+    home = Path.home().resolve()
+    for folder in [here, *here.parents]:
+        if (folder / ".git").exists() or (folder != home and (folder / ".claude").is_dir()):
+            return folder
+    return here
+
+
 def data_dir() -> Path:
     raw = os.environ.get("CLAUDE_PLUGIN_DATA")
     path = Path(raw) if raw else Path.home() / ".claude" / "plugins" / "data" / "nsit"

@@ -65,9 +65,13 @@ def run_hook(event: str, payload: dict, project: Path, data: Path,
     return proc.returncode, (json.loads(out) if out else None), proc.stderr
 
 
-def run_cli(args: List[str], project: Path, data: Path) -> Tuple[int, str, str]:
+def run_cli(args: List[str], project: Path, data: Path, cwd: Optional[Path] = None) -> Tuple[int, str, str]:
+    """Run a CLI verb in the project; with cwd, run it there with CLAUDE_PROJECT_DIR unset."""
+    env = _env(project, data)
+    if cwd is not None:
+        env.pop("CLAUDE_PROJECT_DIR")
     proc = subprocess.run(
         [sys.executable, str(NSIT), *args],
-        capture_output=True, text=True, env=_env(project, data), cwd=str(project),
+        capture_output=True, text=True, env=env, cwd=str(cwd or project),
     )
     return proc.returncode, proc.stdout, proc.stderr

@@ -106,12 +106,12 @@ To lift it, set `block: false` in that rule file, or delete the file. Edits unde
 - **The guard.** A Write, Edit or MultiEdit, or a Bash command writing with one of the shell forms above, to `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/**` or `.claude/learned/**` is denied ("nsit: remove the secret value (<what was found>); describe where it lives instead.") when the new text (or the command) holds:
   - a token pattern from the kit's `./check` (API keys, GitHub and npm tokens, AWS key ids, Slack tokens, private key headers, URLs carrying a user and password, bearer tokens);
   - an exact value of 8 or more characters from the project's `.env` files (the root and its immediate subfolders; `.example`, `.sample` and `.template` files are skipped);
-  - a secret-looking assignment, a name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value;
+  - a secret-looking assignment: an UPPERCASE name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value of 8 or more characters that isn't a number (so `AUTH_MODE=mock` is fine);
   - a value after `--password`, `--token`, `--secret` or `--api-key`.
 
   The deny message names the kind of finding, never the value.
-- **Session state** holds only scrubbed command fingerprints (the first two words), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values, token patterns, secret assignments and password flags with a mask before anything is saved. Session files are pruned after 7 days.
-- **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. Basic-auth headers and user-and-password arguments outside URLs aren't detected. `CLAUDE.md` files in subfolders aren't guarded.
+- **Session state** holds only scrubbed command fingerprints (the first two words), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values (an inline ` # comment` is not part of the value), token patterns, secret assignments in any case, password flags, `-u user:password`, `-H` headers named like a key, token, auth, secret or cookie, `sshpass -p`, and `--body`/`--data`/`--value` in a command that mentions a secret, with a mask before anything is saved. Session files are pruned after 7 days.
+- **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. The guard doesn't catch a `-u user:password` argument or a credential header; only scrubbing masks those. `CLAUDE.md` files in subfolders aren't guarded.
 
 ## No network calls
 
@@ -141,7 +141,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-94 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
+101 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
 
 ## More
 
