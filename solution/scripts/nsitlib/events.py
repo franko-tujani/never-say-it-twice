@@ -200,7 +200,7 @@ def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
     state.save()
     if cross:
         return _output("PostToolUseFailure", [cross], None)
-    if entry is not None and entry["count"] == 2:
+    if entry is not None and entry["count"] == 2 and "fail:" + fp not in state.shown:
         return _output("PostToolUseFailure", [
             "nsit: `%s` keeps failing. Find out how this project does it, "
             "then propose a rule (remember skill)." % safe[:200]], None)
@@ -218,13 +218,17 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
     session = safe_session_id(payload.get("session_id"))
     project = ProjectState.load(data_dir(), root)
     entry = project.counts.get("fail:" + fp)
-    if not isinstance(entry, dict):
+    changed = False
+    if not isinstance(entry, dict) or not isinstance(entry.get("n"), int) or isinstance(entry.get("n"), bool):
         entry = {"n": 0, "last": ""}
         project.counts["fail:" + fp] = entry
+        changed = True
     if entry.get("last") != session:
-        entry["n"] = entry.get("n", 0) + 1
+        entry["n"] += 1
         entry["last"] = session
-    project.save()
+        changed = True
+    if changed:
+        project.save()
     if entry["n"] < CROSS_SESSION_FAILURES or "fail:" + fp in state.shown:
         return None
     if any(command_matches(rule.commands, fp) for rule in load_rules(root)[0] if rule.commands):

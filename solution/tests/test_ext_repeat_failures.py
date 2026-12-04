@@ -31,7 +31,9 @@ class RepeatFailuresTest(unittest.TestCase):
         text = self.failure(project, "s3")
         self.assertIn("`make deploy` has failed in 3 sessions", text)
         self.assertNotIn("keeps failing", text)
-        self.assertNotIn("has failed in", self.failure(project, "s3"))
+        again = self.failure(project, "s3")
+        self.assertNotIn("has failed in", again)
+        self.assertNotIn("keeps failing", again)
         self.assertNotIn("kaboom", "".join(p.read_text() for p in (self.data / "projects").glob("*.json")))
 
     def test_matching_rule_adds_nothing(self):
