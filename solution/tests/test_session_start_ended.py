@@ -54,6 +54,20 @@ class SessionStartEndedTest(unittest.TestCase):
         self.assertIn("Ended:", text)
         self.assertIn("branch redesign is gone", text)
 
+    def test_merged_branch_with_only_remote_ref_ended(self):
+        p = make_project(self, {".claude/rules/r.md": rule("{ merged: redesign }")})
+        git(p, "switch", "-c", "redesign")
+        git(p, "commit", "--allow-empty", "-m", "work")
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(p), check=True,
+                             capture_output=True, text=True).stdout.strip()
+        git(p, "switch", "main")
+        git(p, "merge", "--no-ff", "redesign", "-m", "m")
+        git(p, "branch", "-d", "redesign")
+        git(p, "update-ref", "refs/remotes/origin/redesign", sha)
+        text = start(self, p)
+        self.assertIn("Ended:", text)
+        self.assertIn("branch redesign is merged", text)
+
     def test_gone_and_exists(self):
         p = make_project(self, {
             "src/here.txt": "x",

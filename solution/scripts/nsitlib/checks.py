@@ -32,26 +32,40 @@ def default_branch(root: Path) -> Optional[str]:
     return None
 
 
-def _branch_exists(root: Path, branch: str) -> Optional[bool]:
+def _branch_refs(root: Path, branch: str) -> Optional[List[str]]:
+    """Full refs of the branch: the local one, and the remote-tracking ones. None when git fails."""
     listed = _git(root, "for-each-ref", "--format=%(refname)", "refs/heads/" + branch, "refs/remotes/")
     if listed is None or listed.returncode != 0:
         return None
-    refs = listed.stdout.split()
-    return any(r == "refs/heads/" + branch or (r.startswith("refs/remotes/") and r.endswith("/" + branch))
-               for r in refs)
+    refs = []
+    for ref in listed.stdout.split():
+        remote_part = ref[len("refs/remotes/"):] if ref.startswith("refs/remotes/") else None
+        if ref == "refs/heads/" + branch or (remote_part is not None
+                                             and remote_part.partition("/")[2] == branch):
+            refs.append(ref)
+    return refs
+
+
+def _is_ancestor(root: Path, ref: str, target: str) -> bool:
+    check = _git(root, "merge-base", "--is-ancestor", ref, target)
+    return check is not None and check.returncode == 0
 
 
 def _merged_reason(root: Path, branch: str) -> Optional[str]:
     default = default_branch(root)
     if default is None or branch == default:
         return None
-    exists = _branch_exists(root, branch)
-    if exists is None:
+    refs = _branch_refs(root, branch)
+    if refs is None:
         return None
-    if not exists:
+    if not refs:
         return "branch %s is gone" % branch
-    check = _git(root, "merge-base", "--is-ancestor", branch, default)
-    if check is not None and check.returncode == 0:
+    target = next((r for r in _branch_refs(root, default) or [] if r.startswith("refs/heads/")), None)
+    if target is None:
+        target = "refs/remotes/origin/" + default
+    # a local branch decides alone; otherwise any remote-tracking copy that is merged counts
+    candidates = ["refs/heads/" + branch] if "refs/heads/" + branch in refs else refs
+    if any(_is_ancestor(root, ref, target) for ref in candidates):
         return "branch %s is merged" % branch
     return None
 
