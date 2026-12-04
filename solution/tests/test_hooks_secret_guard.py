@@ -85,6 +85,31 @@ class SecretGuardTest(unittest.TestCase):
             self.assertNotIn(bearer, text)
             self.assertNotIn(password, text)
 
+    def test_curl_credentials_and_commented_env_value_never_stored(self):
+        commented = "zyxw" + "9876vuts"
+        (self.project / ".env").write_text("API_KEY=%s\nSTRIPE_KEY=%s  # live key\n" % (VALUE, commented),
+                                           encoding="utf-8")
+        user_password = "pa55" + "word42"
+        header_key = "k3y" + "v4lue99"
+        ssh_password = "ssh" + "pa55wd"
+        body_value = "b0dy" + "v4lue7"
+        commands = [
+            "curl -u admin:%s https://x" % user_password,
+            'curl -H "X-Api-Key: %s" https://x' % header_key,
+            "sshpass -p %s ssh host" % ssh_password,
+            "gh secret set FOO --body %s" % body_value,
+            "./pay --amount 1 %s" % commented,
+        ]
+        for command in commands:
+            self.hook("PostToolUseFailure", "Bash", {"command": command},
+                      {"error": "rejected %s" % commented})
+        session = (self.data / "sessions" / "s1.json").read_text(encoding="utf-8")
+        self.assertIn('"err": "rejected [secret]"', session)
+        for path in [p for p in self.data.rglob("*") if p.is_file()]:
+            text = path.read_text(encoding="utf-8")
+            for secret in (user_password, header_key, ssh_password, body_value, commented):
+                self.assertNotIn(secret, text)
+
 
 if __name__ == "__main__":
     unittest.main()

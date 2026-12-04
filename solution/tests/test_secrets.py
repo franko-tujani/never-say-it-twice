@@ -12,7 +12,7 @@ MATCHED = [
     "Bearer " + "x" * 24,
     "postgres" + "://" + "u" + ":" + "pw" + "@host/db",
     "DB_" + "PASSWORD=" + "hunter2x",
-    "export API_" + "KEY=" + "abc",
+    "export API_" + "KEY=" + "abc" + "12345xyz",
     "curl --" + "token " + "abc",
     "login --" + "password=" + "abc",
 ]
@@ -30,6 +30,14 @@ UNMATCHED = [
     "curl --" + "password=$" + "PW",
     "DB_" + "PASSWORD=" + "[secret]",
     "the primary key = id column",
+    "AUTH_" + "MODE=" + "mock",
+    "SKIP_" + "PASSWORD_CHECK=" + "1",
+    "author=" + "franko",
+    "primary_" + "key=" + "id",
+    "monkey=" + "banana",
+    "db_" + "password=" + "hunter2x",
+    "API_" + "KEY=" + "abc",
+    "TIMEOUT_" + "TOKEN=" + "123456789",
 ]
 
 
@@ -47,6 +55,31 @@ class SecretPatternsTest(unittest.TestCase):
         text = "DB_" + "PASSWORD=" + "hunter2x ./run --" + "token=" + "abc mysql -p" + "pw1"
         self.assertEqual(secrets.scrub(text, self.root),
                          "DB_PASSWORD=[secret] ./run --token=[secret] mysql -p[secret]")
+
+    def test_scrub_keeps_the_broad_assignment_match(self):
+        self.assertEqual(secrets.scrub("db_" + "password=" + "abc ./run", self.root),
+                         "db_password=[secret] ./run")
+
+    def test_scrub_masks_curl_ssh_and_secret_set_credentials(self):
+        cases = {
+            "curl -u admin:" + "pw1 x": "curl -u [secret] x",
+            "curl --user 'admin:" + "pw 1' x": "curl --user [secret] x",
+            'curl -H "X-Api-' + 'Key: abc1" x': 'curl -H "X-Api-Key: [secret]" x',
+            "curl --header Cookie:" + "sid=abc1 x": "curl --header Cookie:[secret] x",
+            'curl -H "Accept: text/plain" x': 'curl -H "Accept: text/plain" x',
+            "sshpass -p " + "pw1 ssh host": "sshpass -p [secret] ssh host",
+            "gh secret set FOO --body " + "val1": "gh secret set FOO --body [secret]",
+            "vault kv put secret/x --value=" + "val1": "vault kv put secret/x --value=[secret]",
+            "curl --data " + "a=1 x": "curl --data a=1 x",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(secrets.scrub(text, self.root), expected)
+
+    def test_env_value_inline_comment_dropped(self):
+        value = "abcd" + "1234efgh"
+        (self.root / ".env").write_text("A=%s  # live key\nB='%s' # quoted\n" % (value, value + "Q"),
+                                        encoding="utf-8")
+        self.assertEqual(secrets.env_values(self.root), {value, value + "Q"})
 
     def test_scrub_masks_whole_quoted_and_odd_values(self):
         cases = {
