@@ -142,8 +142,8 @@ separate one-line proposal that names the file it changes:
 
 ## Housekeeping at session start
 
-When the session-start note lists **Ended**, **Stale**, **Duplicates**, **Long** or **Unreadable**
-items, bring them all to the person early as **one** proposal, a short list with what you'd do for each.
+When the session-start note lists **Ended**, **Stale**, **Duplicates**, **Long**, **Unused** or
+**Unreadable** items, bring them all to the person early as **one** proposal, a short list with what you'd do for each.
 Change nothing without a yes. On yes:
 
 - **Ended:** first read the rule's `Backed by:` line, if it has one, then delete the rule file. Say in
@@ -151,6 +151,7 @@ Change nothing without a yes. On yes:
 - **Stale:** fix the path or command if you can tell what it became; otherwise remove the rule or line.
 - **Duplicates:** merge them into one, in place; keep the clearer wording and both reasons.
 - **Long:** move the parts of `CLAUDE.md` that only apply to some files into rule files with `paths`.
+- **Unused:** propose deleting the rule file (and the check on its `Backed by:` line, if any).
 - **Unreadable:** fix the header so it matches the format above.
 
 If two kept lines or rules contradict each other, include them in the same proposal: ask which one

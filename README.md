@@ -15,6 +15,12 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
 | Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
+### Extensions
+
+- **Repeated failures across sessions.** A Bash command (by its scrubbed fingerprint) that fails in 3 sessions, with no rule whose `commands` covers it, gets one note in that session asking Claude to find out how the project does it and propose a rule. When the same command later works, its count is cleared, so an ordinary red-then-green test run never adds up.
+- **Retiring unused rules.** Once 20 sessions have been counted, session start lists under **Unused** each scoped rule (with `paths` or `commands`) said at least 14 days ago that hasn't been used in the last 20 sessions; Claude proposes deleting it. A use is Claude Code loading a `.claude/rules/` file, a reminder before a command, a block that denies, or a counted break. Only a new or cleared session counts, not a resume or a compaction.
+- **Backing a block with a project check.** After a block is written, Claude looks once for a project tool that can enforce the same rule (a linter config, a pre-commit hook, a CI grep, a test) and, if one fits, proposes that check in a separate one-line proposal. On yes it writes the check and adds a `Backed by:` line to the rule file; when the rule ends or goes unused, Claude names that check so it goes too.
+
 No rule or CLAUDE.md line is written without your yes. The hooks do update `broken:` counts and session state on their own. Session-start findings come as one proposal, not a stream of messages.
 
 ## Install
@@ -49,7 +55,7 @@ To try it from a clone of this repo without installing, with only this plugin lo
 | Per-project counters for extensions: rule hits, repeated failing commands | `$CLAUDE_PLUGIN_DATA/projects/<hash of project path>.json` | no |
 | Error log of the plugin's own crashes | `$CLAUDE_PLUGIN_DATA/errors.log` | no |
 
-`$CLAUDE_PLUGIN_DATA` falls back to `~/.claude/plugins/data/nsit`. The per-project counters belong to the planned extensions; the current hooks don't write that file yet. The rule files and `CLAUDE.md` lines are written by Claude after your yes; the scripts only ever change the `broken:` count in a rule's header.
+`$CLAUDE_PLUGIN_DATA` falls back to `~/.claude/plugins/data/nsit`. The per-project file holds only counters: `fail:<fingerprint>` keys (in how many sessions a command failed), `hit:<slug>` keys (the session a rule was last used in) and a session counter, never command output. The rule files and `CLAUDE.md` lines are written by Claude after your yes; the scripts only ever change the `broken:` count in a rule's header.
 
 ## The rule file format
 
@@ -83,11 +89,12 @@ All in `solution/hooks/hooks.json`; each runs `python3 "${CLAUDE_PLUGIN_ROOT}/sc
 
 | Hook | What it does |
 |---|---|
-| SessionStart | Prunes session files older than 7 days. Scans `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/` and `.claude/learned/`, and adds a "nsit housekeeping" note listing **Ended**, **Stale**, **Duplicates**, **Long** and **Unreadable** items, only when there are any, asking Claude to bring them as one proposal and change nothing without a yes. Always adds one line saying nsit is on and pointing at the `remember` skill and `/nsit:rules`. |
+| SessionStart | Prunes session files older than 7 days. Counts the session for **Unused** when it is new or cleared (not a resume or a compaction). Scans `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/` and `.claude/learned/`, and adds a "nsit housekeeping" note listing **Ended**, **Stale**, **Duplicates**, **Long**, **Unused** and **Unreadable** items, only when there are any, asking Claude to bring them as one proposal and change nothing without a yes. Always adds one line saying nsit is on and pointing at the `remember` skill and `/nsit:rules`. |
 | UserPromptSubmit | A word check on your message ("don't", "never", "always", "instead", "from now on", "until", "because", "remember", ...). On a hit it adds: "nsit: this message may state a decision, correction or reason. If it does, follow the remember skill." Otherwise nothing. |
-| PreToolUse (Bash, Edit, Write, MultiEdit, NotebookEdit) | **Secret guard:** denies a write that would put a secret into an instruction file (see Secrets). **Block:** denies an action that breaks a rule with `block: true`. **Reminder:** adds a `commands` rule's text and why before a matching Bash command, once per session per rule. |
-| PostToolUse (same tools) | **Break:** an action that matched an unblocked rule's `breaks-if` raises its `broken` count and says "nsit: this broke rule <slug> (<text>). Undo it if it wasn't asked for."; at 2 or more it adds "Propose to the person turning this rule into a block (one-word yes)." **Fixed after failure:** "nsit: earlier `<failed>` failed and `<this>` worked. If that's how this project works, propose a rule (remember skill)." Once per failure. |
-| PostToolUseFailure (same tools) | Notes the failed Bash command's scrubbed fingerprint and first error line. On the second failure of the same command in a session: "nsit: `<command>` keeps failing. Find out how this project does it, then propose a rule (remember skill)." |
+| PreToolUse (Bash, Edit, Write, MultiEdit, NotebookEdit) | **Secret guard:** denies a write that would put a secret into an instruction file (see Secrets). **Block:** denies an action that breaks a rule with `block: true`. **Reminder:** adds a `commands` rule's text and why before a matching Bash command, once per session per rule. A block or a reminder records a use of the rule. |
+| PostToolUse (same tools) | **Break:** an action that matched an unblocked rule's `breaks-if` raises its `broken` count and says "nsit: this broke rule <slug> (<text>). Undo it if it wasn't asked for."; at 2 or more it adds "Propose to the person turning this rule into a block (one-word yes)." **Fixed after failure:** "nsit: earlier `<failed>` failed and `<this>` worked. If that's how this project works, propose a rule (remember skill)." Once per failure. When the same command works again, its cross-session failure count is cleared. |
+| PostToolUseFailure (same tools) | Notes the failed Bash command's scrubbed fingerprint and first error line. On the second failure of the same command in a session: "nsit: `<command>` keeps failing. Find out how this project does it, then propose a rule (remember skill)." When the command has failed in 3 sessions and no rule covers it, instead, once: "nsit: `<fingerprint>` has failed in <n> sessions. Find out how the project does it, then propose a rule (remember skill)." |
+| InstructionsLoaded | When Claude Code loads a `.claude/rules/` file, records a use of that rule for **Unused**. Adds nothing to the context. |
 
 Every hook fails open: any error is appended to `$CLAUDE_PLUGIN_DATA/errors.log`, and the hook prints nothing and exits 0. A hook never blocks by crashing; it blocks only through an explicit deny. In a project with no git, no `CLAUDE.md` and no `.claude/`, the hooks add only the one "nsit is on" line.
 
@@ -122,7 +129,7 @@ No script opens a network connection or calls a model. The only outside program 
 ```
 solution/                    the plugin
   .claude-plugin/plugin.json
-  hooks/hooks.json           the five hooks
+  hooks/hooks.json           the six hooks
   scripts/nsit.py            entry point: hook dispatch, fail-open wrapper, CLI (broke, list, until-check)
   scripts/nsitlib/           hookio.py (hook JSON in, deny and context out),
                              rules.py (parse, bump broken), match.py (globs, commands, shell writes),
@@ -141,7 +148,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-101 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
+108 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns and fail-open.
 
 ## More
 

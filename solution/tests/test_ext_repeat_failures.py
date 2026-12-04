@@ -36,6 +36,15 @@ class RepeatFailuresTest(unittest.TestCase):
         self.assertNotIn("keeps failing", again)
         self.assertNotIn("kaboom", "".join(p.read_text() for p in (self.data / "projects").glob("*.json")))
 
+    def test_failure_fixed_in_each_session_is_not_counted(self):
+        project = support.make_project(self, {"CLAUDE.md": "# Project\n"})
+        for session in ("s1", "s2", "s3"):
+            self.assertNotIn("has failed in", self.failure(project, session))
+            payload = {"session_id": session, "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": COMMAND}, "cwd": str(project)}
+            code, out, err = support.run_hook("PostToolUse", payload, project, self.data)
+            self.assertEqual((code, out), (0, None), err)
+
     def test_matching_rule_adds_nothing(self):
         project = support.make_project(self, {"CLAUDE.md": "# Project\n", ".claude/learned/deploy.md": RULE})
         for session in ("s1", "s2", "s3"):

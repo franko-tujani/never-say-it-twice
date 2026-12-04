@@ -22,7 +22,9 @@ ON_LINE = ("nsit is on: when the person states a decision, correction or reason 
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
     try:
-        count_session(ProjectState.load(data_dir(), root))
+        # a resume or compaction continues a session; a missing source counts, as older payloads lack it
+        if payload.get("source") in (None, "startup", "clear"):
+            count_session(ProjectState.load(data_dir(), root))
         note = housekeeping(root, today())
     except Exception as exc:  # a broken check must not hide the "nsit is on" line
         log_error(exc, "SessionStart")
@@ -159,6 +161,7 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         blocking = [r for r in _broken_rules(payload, root) if r.block]
         if blocking:
             deny_reason = _blocked_reason(blocking[0])
+            record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug])  # a working block is a use
     if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
@@ -245,6 +248,13 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
             "then propose a rule (remember skill)." % (fp, entry["n"]))
 
 
+def _forget_failures(root: Path, fp: str) -> None:
+    """The command works again: its sessions with failures stop counting towards the note."""
+    project = ProjectState.load(data_dir(), root)
+    if project.counts.pop("fail:" + fp, None) is not None:
+        project.save()
+
+
 def _fix_note(payload: dict, root: Path) -> Optional[str]:
     """When this command works after a related one failed, mark that failure resolved and say so."""
     command = _bash_command(payload)
@@ -262,6 +272,7 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
         if failed_fp == fp:
             failure["resolved"] = True  # the same command passed on retry: nothing to learn
             changed = True
+            _forget_failures(root, fp)
             continue
         related = failed_fp.split()[:1] == fp.split()[:1] or (last and failure.get("last") == last)
         if not related:
@@ -296,7 +307,10 @@ def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
     fix = _fix_note(payload, root)
     if fix:
         contexts.append(fix)
-    contexts += [_break_note(r) for r in _broken_rules(payload, root) if not r.block]
+    broken = [r for r in _broken_rules(payload, root) if not r.block]
+    contexts += [_break_note(r) for r in broken]
+    if broken:
+        record_hit(ProjectState.load(data_dir(), root), [r.slug for r in broken])
     return _output("PostToolUse", contexts, None)
 
 
