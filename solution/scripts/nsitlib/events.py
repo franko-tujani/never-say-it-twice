@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
-from .hookio import data_dir
+from .hookio import context, data_dir, deny
+from .match import command_matches, edited_path, path_matches
+from .rules import Rule, bump_broken, load_rules
 from .state import prune_sessions
 
 Handler = Callable[[dict, Path], Optional[dict]]
@@ -18,11 +20,66 @@ def _session_start(payload: dict, root: Path) -> Optional[dict]:
     return None
 
 
-# Later tasks replace these entries with real handlers.
+def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path) -> bool:
+    """True when this Bash command or file edit is the action the rule forbids."""
+    if tool_name == "Bash":
+        command = tool_input.get("command")
+        return isinstance(command, str) and command_matches(rule.breaks_run, command)
+    rel = edited_path(tool_name, tool_input, root)
+    if rel is None or rel.startswith(".claude/"):
+        return False
+    return path_matches(rule.breaks_edit, rel)
+
+
+def _output(event: str, contexts: List[str], deny_reason: Optional[str]) -> Optional[dict]:
+    """One hook result: a deny wins; otherwise the contexts joined by a blank line; else nothing."""
+    if deny_reason:
+        return deny(deny_reason)
+    return context(event, "\n\n".join(contexts)) if contexts else None
+
+
+def _broken_rules(payload: dict, root: Path) -> List[Rule]:
+    tool_name = payload.get("tool_name") or ""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return []
+    return [r for r in load_rules(root)[0]
+            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root)]
+
+
+def _blocked_reason(rule: Rule) -> str:
+    return ("nsit: this breaks a project rule.\n%s\nWhy: %s\nTo lift it, the person edits or deletes %s."
+            % (rule.text, rule.why, rule.rel))
+
+
+def _break_note(rule: Rule) -> str:
+    count = bump_broken(rule)
+    note = "nsit: this broke rule %s (%s). Undo it if it wasn't asked for." % (rule.slug, rule.text)
+    if count >= 2:
+        note += "\nPropose to the person turning this rule into a block (one-word yes)."
+    return note
+
+
+def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
+    contexts: List[str] = []
+    deny_reason = None
+    blocking = [r for r in _broken_rules(payload, root) if r.block]
+    if blocking:
+        deny_reason = _blocked_reason(blocking[0])
+    return _output("PreToolUse", contexts, deny_reason)
+
+
+def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
+    contexts: List[str] = []
+    contexts += [_break_note(r) for r in _broken_rules(payload, root) if not r.block]
+    return _output("PostToolUse", contexts, None)
+
+
+# Later tasks add their parts to the two handlers above or replace the other entries.
 HANDLERS: Dict[str, Handler] = {
     "SessionStart": _session_start,
     "UserPromptSubmit": _noop,
-    "PreToolUse": _noop,
-    "PostToolUse": _noop,
+    "PreToolUse": _pre_tool_use,
+    "PostToolUse": _post_tool_use,
     "PostToolUseFailure": _noop,
 }
