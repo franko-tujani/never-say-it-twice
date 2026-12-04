@@ -11,12 +11,13 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
 ## The six steps
 
 1. **Decide whether it's worth keeping.** Keep things that will matter in a later session. Skip one-off
-   instructions for the current task.
+   instructions for the current task. If it isn't worth keeping, say nothing about the skill or the nudge.
 2. **Read the existing `CLAUDE.md`, `.claude/rules/` and `.claude/learned/`.** If a line or rule already
    covers it:
    - **Same rule, broken again:** run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" broke <slug>`.
-     At 2 or more, propose a block (step 5). Skip this when an nsit message already said "this broke
-     rule <slug>": the hook has counted that break.
+     At 2 or more, propose a block (see "Blocks"). Skip this when an nsit message already said "this broke
+     rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
+     broken, offer to move it into a rule file.
    - **Changed:** replace that line or rule in place, never add a second one.
 3. **Pick the scope:**
    - files: `paths`
@@ -26,14 +27,15 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
    - an action that breaks it, if one can be checked: `breaks-if`
    - an end condition, if the person gave one: `until`
 4. **Propose in chat in one line and wait for a typed yes.** Don't lean on the edit permission prompt,
-   which doesn't show in accept-edits or bypass mode. The line reads:
+   which doesn't show in accept-edits or bypass mode. The line reads
+   "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>])? yes/no", e.g.:
 
    > Keep as a rule: '<text>' (for `src/checkout/**`, ends when `redesign` is merged)? yes/no
 
    One proposal per decision. Never more than one rule proposal per reply. No answer, or anything but
-   yes, means nothing is written.
+   yes, means nothing is written. Don't re-propose something the person declined in this session.
 5. **On yes, write the file (or edit the line), then say where it went in one line.** For a block
-   proposal, set `block: true` and add `breaks-if` if it's missing.
+   proposal, follow "Blocks" below.
 6. **Never write a secret, a token, a password or an `.env` value.** Write where it lives instead
    ("the API key is in `.env` as `PAYMENT_KEY`").
 
@@ -72,9 +74,10 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
 - `until`: the end condition, one of:
   - `{ date: YYYY-MM-DD }`
   - `{ merged: <branch> }`: the branch is merged into the default branch, or no ref for it is left.
-    Write `merged:` only when that branch exists right now: run
-    `git branch -a --list '<branch>' 'origin/<branch>'`; any line of output means it does. Otherwise
-    use `when:`, so a branch that isn't created yet can't end the rule at once.
+    Write `merged:` only when the branch exists (`git branch -a --list '<branch>' 'origin/<branch>'`
+    prints a line) and `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" until-check merged <branch>`
+    prints `live`. A branch with no commits of its own yet counts as merged. Otherwise use `when:`, so
+    the rule can't end at once.
   - `{ exists: <path> }` or `{ gone: <path> }`
   - `{ when: "<free text>" }`: no script can check this. The rule's reminder shows the condition so
     Claude can ask.
@@ -97,18 +100,29 @@ rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
 
 ## When an nsit message points at something
 
-- **"earlier `X` failed and `Y` worked"** or **"`X` keeps failing"**: find out how the project does it
-  (package.json scripts, Makefile, README), then propose a rule scoped to the command that failed, for
-  example `commands: ["npm test*"]` and `breaks-if: { run: ["npm test*"] }` with "Run
-  `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted error output.
+- **"earlier `X` failed and `Y` worked"** or **"`X` keeps failing"**: only when the failure was the
+  wrong command or tool for this project, not a real test failure, a typo or a flaky run (step 1). Find
+  out how the project does it (package.json scripts, Makefile, README), then propose a rule scoped to the
+  command that failed, for example `commands: ["npm test*"]` and `breaks-if: { run: ["npm test*"] }`
+  with "Run `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted
+  error output.
 - **"this broke rule <slug>"**: undo the change unless the person asked for it. The count is already
-  updated.
-- **"Propose to the person turning this rule into a block"**: propose it in one line:
+  updated. If they did ask for it, the rule may be out of date: ask once whether it still holds (step 2).
+- **"Propose to the person turning this rule into a block"**: see "Blocks".
+- **"this breaks a project rule"** (a denied action): the rule is blocked. Don't route around it with
+  another tool, for example writing the file through Bash. Tell the person, with the way to lift it.
 
-  > Make '<text>' a block, so the edit or command is stopped before it runs? yes/no
+## Blocks
 
-  On yes, set `block: true`, add `breaks-if` if it's missing, and tell the person how to lift it: edit
-  or delete the rule file.
+A block stops an action before it runs, every time, so it must match only the forbidden action.
+Propose one only when the rule has, or can be given, a `breaks-if` that does that (edits to
+`src/checkout/**`, running `npm test*`). Name what it stops:
+
+> Turn '<text>' into a block, stopping edits to `src/checkout/**`? yes/no
+
+If the rule has no such action ("explain the why in commit messages" can't be told apart from a good
+commit), say once that a block can't enforce it, and propose nothing. On yes, set `block: true`, add the
+`breaks-if` you named if it's missing, and tell the person how to lift it: edit or delete the rule file.
 
 ## Housekeeping at session start
 

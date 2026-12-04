@@ -79,6 +79,29 @@ def cli_list(args: List[str]) -> int:
 CLI["list"] = cli_list
 
 
+CHECKABLE_UNTIL = ("date", "merged", "exists", "gone")
+
+
+def cli_until_check(args: List[str]) -> int:
+    """`nsit.py until-check <key> <value>`: would a rule with this `until` still hold today?
+
+    The skill asks before it writes `merged:`, since a branch already merged, or with no commits of
+    its own yet, would end the rule at once. Same check SessionStart runs.
+    """
+    from nsitlib import checks, hookio, rules
+    if len(args) != 2 or args[0] not in CHECKABLE_UNTIL:
+        sys.stderr.write("usage: nsit.py until-check date|merged|exists|gone <value>\n")
+        return 1
+    root = hookio.project_root({})
+    probe = rules.Rule(root, "", "", {"until": {args[0]: args[1]}})
+    reason = checks.ended(probe, root, checks.today())
+    print("ended: " + reason if reason else "live")
+    return 0
+
+
+CLI["until-check"] = cli_until_check
+
+
 def _log_fallback(exc: BaseException, event: str) -> None:
     """Minimal errors.log writer that does not depend on nsitlib. Never raises."""
     try:
