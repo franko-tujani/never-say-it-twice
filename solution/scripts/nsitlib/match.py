@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import shlex
 from pathlib import Path
 from typing import List, Optional
 
@@ -135,3 +136,95 @@ def edited_path(tool_name: str, tool_input: dict, root: Path) -> Optional[str]:
     else:
         return None
     return rel_to_root(raw, root) if isinstance(raw, str) and raw else None
+
+
+_REDIRECTS = (">", ">>", "&>", "&>>")
+_ARGS_ARE_PATHS = ("rm", "touch", "mv", "cp", "install", "ln")
+_IN_PLACE = re.compile(r"^-[a-zA-Z]*i|^--in-place")
+
+
+def _tokens(segment: str) -> Optional[List[str]]:
+    """Words of one segment. punctuation_chars makes `>`, `>>` and `&>` their own tokens, even glued to a path."""
+    lexer = shlex.shlex(segment, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:  # unbalanced quote
+        return None
+
+
+def _split_redirects(tokens: List[str]):
+    """(words, redirect targets): the words without redirections, and the files they write to."""
+    words: List[str] = []
+    targets: List[str] = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] in _REDIRECTS and i + 1 < len(tokens):
+            if words and words[-1].isdigit():
+                words.pop()  # the 2 in `2>err.log`
+            if not tokens[i + 1].startswith("&"):
+                targets.append(tokens[i + 1])
+            i += 2
+        elif tokens[i] == ">&":
+            i += 2  # `2>&1` duplicates a descriptor, no file
+        else:
+            words.append(tokens[i])
+            i += 1
+    return words, targets
+
+
+def _file_args(command: str, args: List[str]) -> List[str]:
+    """The files a known writing command touches; its other arguments are dropped."""
+    if command == "tee":
+        return [a for a in args if not a.startswith("-")]
+    if command in ("sed", "perl"):
+        if not any(_IN_PLACE.match(a) for a in args):
+            return []
+        files: List[str] = []
+        has_script = False
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg in ("-e", "-f", "--expression", "--file"):
+                has_script = True
+                i += 1  # its script
+            elif arg == "-i" and i + 1 < len(args) and args[i + 1] == "":
+                i += 1  # macOS: the empty backup suffix is its own argument
+            elif not arg.startswith("-") or arg == "":
+                files.append(arg)
+            i += 1
+        return files if has_script else files[1:]  # the first plain word is the script
+    if command == "truncate":
+        skip = {i + 1 for i, a in enumerate(args) if a in ("-s", "-r")}
+        return [a for i, a in enumerate(args) if not a.startswith("-") and i not in skip]
+    if command == "chmod":
+        return [a for a in args if not a.startswith("-")][1:]  # the first word is the mode
+    if command in _ARGS_ARE_PATHS:
+        return [a for a in args if not a.startswith("-")]
+    return []
+
+
+def bash_written_paths(command: str, root: Path, cwd: Optional[Path] = None) -> List[str]:
+    """Project-relative paths a Bash command writes to, deletes or moves (redirects, tee, sed -i, rm, mv ...)."""
+    here = Path(cwd) if cwd else Path(root)
+    found: List[str] = []
+    for segment in command_segments(command):
+        tokens = _tokens(segment)
+        if not tokens:
+            continue
+        words, raw_paths = _split_redirects(tokens)
+        while words and words[0] == "sudo":
+            words = words[1:]
+        if not words:
+            continue
+        name = Path(words[0]).name
+        if name == "cd":
+            if len(words) > 1 and words[1] != "-":
+                here = here / Path(words[1]).expanduser()
+            continue
+        raw_paths += _file_args(name, words[1:])
+        for raw in raw_paths:
+            rel = rel_to_root(str(here / Path(raw).expanduser()), root)
+            if rel is not None and rel not in found:
+                found.append(rel)
+    return found

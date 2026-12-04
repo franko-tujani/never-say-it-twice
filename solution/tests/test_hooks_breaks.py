@@ -82,6 +82,21 @@ class BreaksTest(unittest.TestCase):
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIsNone(self.hook("PreToolUse", "Bash", {"command": "pnpm install x"}))
 
+    def test_bash_append_to_blocked_path_denied(self):
+        (self.project / RULE_PATH).write_text(RULE.replace("block: false", "block: true"), encoding="utf-8")
+        out = self.hook("PreToolUse", "Bash", {"command": "printf '# x\\n' >> src/checkout/page.ts"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("To lift it", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_bash_read_of_blocked_path_allowed(self):
+        (self.project / RULE_PATH).write_text(RULE.replace("block: false", "block: true"), encoding="utf-8")
+        self.assertIsNone(self.hook("PreToolUse", "Bash", {"command": "cat src/checkout/page.ts"}))
+
+    def test_bash_write_counts_break(self):
+        out = self.hook("PostToolUse", "Bash", {"command": "sed -i '' 's/a/b/' src/checkout/page.ts"})
+        self.assertIn("broke rule checkout-freeze", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("broken: 1", self.rule_text())
+
 
 if __name__ == "__main__":
     unittest.main()

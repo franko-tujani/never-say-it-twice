@@ -59,5 +59,39 @@ class RelToRootTests(unittest.TestCase):
         self.assertIsNone(match.edited_path("Bash", {"command": "ls"}, root))
 
 
+class BashWrittenPathsTests(unittest.TestCase):
+    def test_bash_written_paths(self):
+        root = support.temp_dir(self)
+        rows = [
+            ("printf 'x' >> src/checkout/page.py", ["src/checkout/page.py"]),
+            ("echo hi > /dev/null", []),
+            ("cd src && sed -i '' 's/a/b/' checkout/page.py", ["src/checkout/page.py"]),
+            ("sed -i.bak 's/a/b/' src/a.py", ["src/a.py"]),
+            ("sed -i -e 's/a/b/' src/a.py", ["src/a.py"]),
+            ("sed -n 's/a/b/p' src/a.py", []),
+            ("perl -pi -e 's/a/b/' src/a.py", ["src/a.py"]),
+            ("cat src/checkout/page.py", []),
+            ("grep -r total src/checkout", []),
+            ("rm -f src/checkout/page.py", ["src/checkout/page.py"]),
+            ("sudo /bin/rm src/a.py", ["src/a.py"]),
+            ("cmd 2>err.log", ["err.log"]),
+            ("cmd 2>&1", []),
+            ("echo x | tee -a src/checkout/log.txt", ["src/checkout/log.txt"]),
+            ("chmod 644 src/a.py", ["src/a.py"]),
+            ("truncate -s 0 src/a.py", ["src/a.py"]),
+            ("mv src/a.py src/b.py", ["src/a.py", "src/b.py"]),
+            ("git mv src/a.py src/b.py", []),
+            ("echo 'unterminated >> src/a.py", []),
+        ]
+        for command, expected in rows:
+            with self.subTest(command=command):
+                self.assertEqual(match.bash_written_paths(command, root), expected)
+
+    def test_cd_starts_from_the_payload_cwd(self):
+        root = support.temp_dir(self)
+        self.assertEqual(match.bash_written_paths("touch a.py", root, root / "src"), ["src/a.py"])
+        self.assertEqual(match.bash_written_paths("cd .. && touch a.py", root, root / "src"), ["a.py"])
+
+
 if __name__ == "__main__":
     unittest.main()

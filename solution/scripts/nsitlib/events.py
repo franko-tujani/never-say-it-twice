@@ -6,7 +6,7 @@ from typing import Callable, Dict, List, Optional
 
 from .checks import housekeeping, today
 from .hookio import context, data_dir, deny
-from .match import command_matches, command_segments, edited_path, path_matches
+from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
 from .state import SessionState, fingerprint, prune_sessions
@@ -24,11 +24,18 @@ def _session_start(payload: dict, root: Path) -> Optional[dict]:
     return context("SessionStart", (note + "\n\n" if note else "") + ON_LINE)
 
 
-def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path) -> bool:
-    """True when this Bash command or file edit is the action the rule forbids."""
+def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path, cwd: Optional[Path] = None) -> bool:
+    """True when this Bash command or file edit is the action the rule forbids.
+
+    A Bash command also counts as an edit when it writes to a path the rule freezes."""
     if tool_name == "Bash":
         command = tool_input.get("command")
-        return isinstance(command, str) and command_matches(rule.breaks_run, command)
+        if not isinstance(command, str):
+            return False
+        if command_matches(rule.breaks_run, command):
+            return True
+        return any(not rel.startswith(".claude/") and path_matches(rule.breaks_edit, rel)
+                   for rel in bash_written_paths(command, root, cwd))
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or rel.startswith(".claude/"):
         return False
@@ -47,8 +54,10 @@ def _broken_rules(payload: dict, root: Path) -> List[Rule]:
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return []
+    cwd = payload.get("cwd")
+    cwd_path = Path(cwd) if isinstance(cwd, str) and cwd else None
     return [r for r in load_rules(root)[0]
-            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root)]
+            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root, cwd_path)]
 
 
 def _blocked_reason(rule: Rule) -> str:
