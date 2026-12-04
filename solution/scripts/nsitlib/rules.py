@@ -139,6 +139,7 @@ class Rule:
     slug: str
     fields: dict = field(default_factory=dict)
     body: str = ""
+    body_line: int = 1  # line number in the file where the body starts
 
     def _list(self, value: Any) -> List[str]:
         return list(value) if isinstance(value, list) else []
@@ -200,11 +201,12 @@ def load_rules(root: Path) -> Tuple[List[Rule], List[str]]:
     for path in sorted(files):
         rel = path.relative_to(root).as_posix()
         try:
-            fields, body = parse_header(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            fields, body = parse_header(text)
         except (HeaderError, UnicodeDecodeError):
             unreadable.append(rel)
             continue
-        found.append(Rule(path, rel, path.stem, fields, body))
+        found.append(Rule(path, rel, path.stem, fields, body, text.count("\n") - body.count("\n") + 1))
     found.sort(key=lambda r: r.rel)
     return found, sorted(unreadable)
 

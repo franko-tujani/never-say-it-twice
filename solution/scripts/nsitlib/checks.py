@@ -251,6 +251,7 @@ def stale_lines(root: Path, rules: Optional[List[Rule]] = None) -> List[str]:
 MIN_LINE = 20
 SIMILAR = 0.85
 MAX_PAIRS = 10
+LENGTH_GAP = 0.74
 LONG_LINES = 200
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 
@@ -277,35 +278,26 @@ def _claude_md_candidates(root: Path, rel: str) -> List[Tuple[str, str]]:
 
 
 def _rule_candidate(rule: Rule) -> Optional[Tuple[str, str]]:
-    """The rule's first body line, labelled with its line number in the file."""
-    try:
-        lines = rule.path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+    """The rule's text, labelled with its line number in the file."""
+    text = BULLET.sub("", rule.text).strip()
+    if len(text) < MIN_LINE:
         return None
-    end = _header_end(lines)
-    for number in range(end + 1 if end is not None else 0, len(lines)):
-        if lines[number].strip():
-            text = BULLET.sub("", lines[number]).strip()
-            return ("%s:%d" % (rule.rel, number + 1), _normalise(text)) if len(text) >= MIN_LINE else None
-    return None
+    offset = next(i for i, line in enumerate(rule.body.splitlines()) if line.strip())
+    return "%s:%d" % (rule.rel, rule.body_line + offset), _normalise(text)
 
 
 def duplicates(root: Path, rules: List[Rule]) -> List[str]:
     """Pairs of near-identical lines across CLAUDE.md files and rule texts, at most ten."""
-    # a third field names the rule a line came from, so a rule is never paired with itself
-    candidates: List[Tuple[str, str, Optional[str]]] = [
-        (label, text, None) for rel in ("CLAUDE.md", ".claude/CLAUDE.md")
-        for label, text in _claude_md_candidates(root, rel)]
-    for rule in rules:
-        found = _rule_candidate(rule)
-        if found:
-            candidates.append((found[0], found[1], rule.rel))
+    candidates = [c for rel in ("CLAUDE.md", ".claude/CLAUDE.md") for c in _claude_md_candidates(root, rel)]
+    candidates += [c for c in map(_rule_candidate, rules) if c]
     pairs: List[str] = []
-    for i, (label_a, a, owner_a) in enumerate(candidates):
-        for label_b, b, owner_b in candidates[i + 1:]:
-            if owner_a is not None and owner_a == owner_b:
-                continue
-            matcher = SequenceMatcher(None, a, b)
+    for i, (label_a, a) in enumerate(candidates):
+        matcher = SequenceMatcher(None)
+        matcher.set_seq2(a)  # seq2 is the one SequenceMatcher indexes, so set it once per outer line
+        for label_b, b in candidates[i + 1:]:
+            if min(len(a), len(b)) < LENGTH_GAP * max(len(a), len(b)):
+                continue  # ratio <= 2*min/(la+lb), which cannot reach 0.85 at this length gap
+            matcher.set_seq1(b)
             if (matcher.real_quick_ratio() >= SIMILAR and matcher.quick_ratio() >= SIMILAR
                     and matcher.ratio() >= SIMILAR):
                 pairs.append("%s \u2248 %s" % (label_a, label_b))

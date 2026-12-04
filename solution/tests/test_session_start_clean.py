@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import time
 import unittest
 
@@ -27,9 +28,11 @@ class SessionStartCleanTest(unittest.TestCase):
             ".claude/rules/db.md": "---\npaths: [\"*\"]\n---\nMigrations are generated, never hand edited.\n"})
         self.assertNotIn("Duplicates:", start(self, p))
 
-    def test_same_rule_and_fenced_lines_skipped(self):
+    def test_fenced_and_heading_lines_not_candidates(self):
         p = make_project(self, {
-            "CLAUDE.md": "```\nrun the whole suite before pushing\n```\nrun the whole suite before pushing\n"})
+            "CLAUDE.md": "```\nUse pnpm not npm for installing packages\n```\n"
+                         "# Use pnpm not npm for installing packages\n",
+            ".claude/rules/pm.md": "---\npaths: [\"*\"]\n---\nUse pnpm not npm for installing packages\n"})
         self.assertNotIn("Duplicates:", start(self, p))
 
     def test_long_claude_md(self):
@@ -40,18 +43,23 @@ class SessionStartCleanTest(unittest.TestCase):
                       "propose moving scoped parts into rule files", text)
 
     def test_session_start_is_fast_on_a_big_project(self):
+        words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda sigma omega".split()
+        rng = random.Random(7)
+
+        def sentence() -> str:
+            return " ".join(rng.choice(words) + str(rng.randrange(1000)) for _ in range(rng.randrange(3, 10)))
+
         files = {"src/d%d/e%d/f%d.py" % (i % 20, i % 7, i): "x" for i in range(2000)}
+        files["CLAUDE.md"] = "".join("- %s\n" % sentence().ljust(20, "x") for _ in range(400))
         for n in range(30):
             header = ('paths: ["src/d%d/**"]' % n) if n % 2 else ('commands: ["make t%d"]' % n)
-            files[".claude/rules/r%d.md" % n] = "---\n%s\n---\nRule number %d says something.\n" % (header, n)
+            files[".claude/rules/r%d.md" % n] = "---\n%s\n---\n%s\n" % (header, sentence().ljust(20, "x"))
         p = make_project(self, files)
-        data = temp_dir(self)
         began = time.monotonic()
-        code, out, err = run_hook("SessionStart", {"session_id": "s1"}, p, data)
+        code, out, err = run_hook("SessionStart", {"session_id": "s1"}, p, temp_dir(self))
         elapsed = time.monotonic() - began
-        print("SessionStart on 2000 files, 30 rules: %.3f s" % elapsed)
         self.assertEqual(code, 0)
-        self.assertLess(elapsed, 1.0)
+        self.assertLess(elapsed, 1.0, "SessionStart took %.3f s" % elapsed)
 
 
 if __name__ == "__main__":
