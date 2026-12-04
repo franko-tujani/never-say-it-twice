@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+from difflib import SequenceMatcher
 from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -245,17 +246,98 @@ def stale_lines(root: Path, rules: Optional[List[Rule]] = None) -> List[str]:
     return items
 
 
+# --- duplicates and length ---------------------------------------------------
+
+MIN_LINE = 20
+SIMILAR = 0.85
+MAX_PAIRS = 10
+LONG_LINES = 200
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+
+
+def _normalise(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", "", text.lower()).split())
+
+
+def _claude_md_candidates(root: Path, rel: str) -> List[Tuple[str, str]]:
+    """(label, normalised text) of each prose line of a CLAUDE.md: no fences, no headings."""
+    try:
+        lines = (root / rel).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    found, in_fence = [], False
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and not line.lstrip().startswith("#"):
+            text = BULLET.sub("", line).strip()
+            if len(text) >= MIN_LINE:
+                found.append(("%s:%d" % (rel, number), _normalise(text)))
+    return found
+
+
+def _rule_candidate(rule: Rule) -> Optional[Tuple[str, str]]:
+    """The rule's first body line, labelled with its line number in the file."""
+    try:
+        lines = rule.path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    end = _header_end(lines)
+    for number in range(end + 1 if end is not None else 0, len(lines)):
+        if lines[number].strip():
+            text = BULLET.sub("", lines[number]).strip()
+            return ("%s:%d" % (rule.rel, number + 1), _normalise(text)) if len(text) >= MIN_LINE else None
+    return None
+
+
+def duplicates(root: Path, rules: List[Rule]) -> List[str]:
+    """Pairs of near-identical lines across CLAUDE.md files and rule texts, at most ten."""
+    # a third field names the rule a line came from, so a rule is never paired with itself
+    candidates: List[Tuple[str, str, Optional[str]]] = [
+        (label, text, None) for rel in ("CLAUDE.md", ".claude/CLAUDE.md")
+        for label, text in _claude_md_candidates(root, rel)]
+    for rule in rules:
+        found = _rule_candidate(rule)
+        if found:
+            candidates.append((found[0], found[1], rule.rel))
+    pairs: List[str] = []
+    for i, (label_a, a, owner_a) in enumerate(candidates):
+        for label_b, b, owner_b in candidates[i + 1:]:
+            if owner_a is not None and owner_a == owner_b:
+                continue
+            matcher = SequenceMatcher(None, a, b)
+            if (matcher.real_quick_ratio() >= SIMILAR and matcher.quick_ratio() >= SIMILAR
+                    and matcher.ratio() >= SIMILAR):
+                pairs.append("%s \u2248 %s" % (label_a, label_b))
+                if len(pairs) == MAX_PAIRS:
+                    return pairs
+    return pairs
+
+
+def long_claude_md(root: Path) -> List[str]:
+    """One item per CLAUDE.md of more than 200 lines."""
+    items = []
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        try:
+            count = len((root / rel).read_text(encoding="utf-8").splitlines())
+        except (OSError, UnicodeDecodeError):
+            continue
+        if count > LONG_LINES:
+            items.append("%s: %s has %d lines (over %d); propose moving scoped parts into rule files"
+                         % (rel, rel, count, LONG_LINES))
+    return items
+
+
 def housekeeping(root: Path, today: date) -> Optional[str]:
     """The note for session start, or None when there is nothing to bring up."""
     rules, unreadable = load_rules(root)
-    # Task 12 fills Duplicates and Long; empty sections are skipped.
     files = project_files(root) if any(r.paths for r in rules) else None
     stale = [r.rel + ": " + why for r in rules for why in stale_rule(r, root, files)]
     sections: List[Tuple[str, List[str]]] = [
         ("Ended:", [r.rel + ": " + why for r in rules for why in [ended(r, root, today)] if why]),
         ("Stale:", stale + stale_lines(root, rules)),
-        ("Duplicates:", []),
-        ("Long:", []),
+        ("Duplicates:", duplicates(root, rules)),
+        ("Long:", long_claude_md(root)),
         ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable]),
     ]
     lines = [NOTE_INTRO]
