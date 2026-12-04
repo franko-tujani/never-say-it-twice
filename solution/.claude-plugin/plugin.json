@@ -1,5 +1,5 @@
 {
-  "name": "never-say-it-twice",
+  "name": "nsit",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Gives Claude a project memory: scoped rules with who, when and why, that retire themselves and turn into blocks when broken."
 }
