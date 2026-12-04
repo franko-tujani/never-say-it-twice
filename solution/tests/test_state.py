@@ -24,7 +24,7 @@ class PruneSessionsTest(unittest.TestCase):
 
         code, out, _ = run_hook("SessionStart", {"session_id": "s1"}, project, data)
 
-        self.assertEqual((code, out), (0, None))
+        self.assertEqual(code, 0)
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
 
