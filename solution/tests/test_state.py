@@ -29,5 +29,14 @@ class PruneSessionsTest(unittest.TestCase):
         self.assertTrue(new.exists())
 
 
+class FingerprintTest(unittest.TestCase):
+    def test_fingerprint_key_composition(self):
+        from nsitlib.state import fingerprint
+        self.assertEqual(fingerprint("cd web && npm install x"), "npm install")
+        self.assertEqual(fingerprint("CI=1 npm test -- --watch"), "npm test")
+        self.assertEqual(fingerprint("cd web"), "cd web")
+        self.assertEqual(fingerprint(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()

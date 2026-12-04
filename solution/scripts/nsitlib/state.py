@@ -83,11 +83,15 @@ def prune_sessions(data: Path, max_age_days: int = 7) -> None:
 
 
 def fingerprint(command: str) -> str:
-    """First two words of the command's first segment."""
+    """First two words of the first segment that is not a `cd`.
+
+    A command that is only `cd` falls back to its first segment.
+    """
     segments = command_segments(command)
     if not segments:
         return ""
-    return " ".join(segments[0].split()[:2])
+    chosen = next((s for s in segments if s.split()[:1] != ["cd"]), segments[0])
+    return " ".join(chosen.split()[:2])
 
 
 class ProjectState:
