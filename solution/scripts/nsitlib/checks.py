@@ -84,6 +84,14 @@ def _date_reason(value: object, today: date) -> Optional[str]:
     return "date %s has passed" % value if today >= limit else None
 
 
+def today() -> date:
+    """Today's date; the NSIT_TODAY environment variable (YYYY-MM-DD) overrides it in tests."""
+    try:
+        return date.fromisoformat(os.environ.get("NSIT_TODAY", ""))
+    except ValueError:
+        return date.today()
+
+
 def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
     """Why the rule ended, or None. The first met key of `until` wins."""
     for key, value in (rule.until or {}).items():

@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import os
 import re
-from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .checks import housekeeping
+from .checks import housekeeping, today
 from .hookio import context, data_dir, deny
 from .match import command_matches, command_segments, edited_path, path_matches
 from .rules import Rule, bump_broken, load_rules
@@ -20,16 +18,9 @@ ON_LINE = ("nsit is on: when the person states a decision, correction or reason 
            "follow the remember skill. /nsit:rules lists what is kept.")
 
 
-def _today() -> date:
-    try:
-        return date.fromisoformat(os.environ.get("NSIT_TODAY", ""))
-    except ValueError:
-        return date.today()
-
-
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
-    note = housekeeping(root, _today())
+    note = housekeeping(root, today())
     return context("SessionStart", (note + "\n\n" if note else "") + ON_LINE)
 
 

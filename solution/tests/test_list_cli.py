@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import subprocess
+import unittest
+
+from tests.support import make_project, run_cli, temp_dir
+
+HEADER = "| Rule | Where | Scope | Ends | Broken | Blocked | Flags |"
+
+
+class ListCliTest(unittest.TestCase):
+    def setUp(self):
+        self.data = temp_dir(self)
+
+    def rows(self, out: str):
+        lines = out.splitlines()
+        self.assertEqual(lines[0], HEADER)
+        return [line for line in lines[2:] if line.startswith("|")]
+
+    def test_list_table(self):
+        project = make_project(self, {
+            "src/checkout/page.ts": "export {};\n",
+            ".claude/rules/checkout-freeze.md":
+                "---\npaths:\n  - \"src/checkout/**\"\nuntil: { merged: \"redesign\" }\n---\n"
+                "Leave the checkout page alone.\nWhy: the redesign rewrites it.\n",
+            ".claude/learned/use-unit-tests.md":
+                "---\ncommands: [\"npm test | tee log\"]\nbroken: 2\nblock: true\n---\n"
+                "Run npm run test:unit, not npm test.\n",
+        })
+        for git_args in (["checkout", "-q", "-b", "redesign"], ["commit", "-q", "--allow-empty", "-m", "wip"],
+                         ["checkout", "-q", "main"]):  # an unmerged redesign branch, so the rule hasn't ended
+            subprocess.run(["git", "-c", "commit.gpgsign=false", *git_args], cwd=str(project), check=True)
+        code, out, err = run_cli(["list"], project, self.data)
+        self.assertEqual((code, err), (0, ""))
+        rows = self.rows(out)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0], "| Leave the checkout page alone. | .claude/rules/checkout-freeze.md"
+                                  " | src/checkout/** | merged: redesign | 0 | no |  |")
+        self.assertIn("| 2 |", rows[1])
+        self.assertIn(".claude/learned/", rows[1])
+        self.assertIn("| npm test \\| tee log | — | 2 | yes |", rows[1])
+
+    def test_flags_scope_and_unreadable(self):
+        project = make_project(self, {
+            "src/a.ts": "",
+            ".claude/rules/old.md": "---\npaths: [\"lib/**\"]\ncommands: [\"make x\"]\n"
+                                    "until: { date: 2020-01-01 }\n---\nOld rule.\n",
+            ".claude/rules/global.md": "Explain the why in commit messages.\n",
+            ".claude/rules/broken-header.md": "---\npaths: [\"src/**\"\n---\nBad.\n",
+        })
+        code, out, _ = run_cli(["list"], project, self.data)
+        self.assertEqual(code, 0)
+        rows = self.rows(out)
+        self.assertEqual(rows[0], "| Explain the why in commit messages. | .claude/rules/global.md"
+                                  " | everywhere | — | 0 | no |  |")
+        self.assertEqual(rows[1], "| Old rule. | .claude/rules/old.md | lib/** · make x"
+                                  " | date: 2020-01-01 | 0 | no | ended, stale |")
+        self.assertEqual(out.splitlines()[-1], "Unreadable: .claude/rules/broken-header.md")
+
+    def test_no_rules(self):
+        project = make_project(self, {}, git=False)
+        code, out, _ = run_cli(["list"], project, self.data)
+        self.assertEqual((code, out.strip()), (0, "No rules kept yet."))
+
+
+if __name__ == "__main__":
+    unittest.main()

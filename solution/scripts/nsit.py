@@ -36,6 +36,49 @@ def cli_broke(args: List[str]) -> int:
 CLI["broke"] = cli_broke
 
 
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def _scope(rule) -> str:
+    parts = [", ".join(rule.paths), ", ".join(rule.commands)]
+    return " · ".join(p for p in parts if p) or "everywhere"
+
+
+def _ends(rule) -> str:
+    return ", ".join("%s: %s" % item for item in (rule.until or {}).items()) or "—"
+
+
+def cli_list(args: List[str]) -> int:
+    """`nsit.py list`: a Markdown table of every rule in .claude/rules/ and .claude/learned/."""
+    from nsitlib import checks, hookio, rules
+    root = hookio.project_root({})
+    found, unreadable = rules.load_rules(root)
+    if not found:
+        print("No rules kept yet.")
+    else:
+        files = checks.project_files(root) if any(r.paths for r in found) else None
+        today = checks.today()
+        print("| Rule | Where | Scope | Ends | Broken | Blocked | Flags |")
+        print("|---|---|---|---|---|---|---|")
+        # .claude/rules/ first, then .claude/learned/, the order the files are described in
+        for rule in sorted(found, key=lambda r: (r.rel.startswith(".claude/learned/"), r.rel)):
+            flags = []
+            if checks.ended(rule, root, today):
+                flags.append("ended")
+            if checks.stale_rule(rule, root, files):
+                flags.append("stale")
+            cells = [rule.text, rule.rel, _scope(rule), _ends(rule), str(rule.broken),
+                     "yes" if rule.block else "no", ", ".join(flags)]
+            print("| " + " | ".join(_cell(c) for c in cells) + " |")
+    if unreadable:
+        print("\nUnreadable: " + ", ".join(unreadable))
+    return 0
+
+
+CLI["list"] = cli_list
+
+
 def _log_fallback(exc: BaseException, event: str) -> None:
     """Minimal errors.log writer that does not depend on nsitlib. Never raises."""
     try:
