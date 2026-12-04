@@ -13,15 +13,18 @@ PATTERN = re.compile(
     r"|[Bb]earer [A-Za-z0-9._~+/-]{20,}"
 )
 
+# A value that only points at a secret ($VAR, ${VAR}, <placeholder>, or an already scrubbed one) is not one.
+NOT_A_REFERENCE = r"(?![\"']?(?:[$<]|\[secret\]))"
+
 # NAME=value where NAME says it holds a secret. Only the value (group "value") is the secret.
 ASSIGNMENT = re.compile(
-    r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=[\"']?(?P<value>[^\s\"']+)",
+    r"\b[A-Z0-9_]*(?:PASS|SECRET|TOKEN|KEY|AUTH|CREDENTIAL)[A-Z0-9_]*=" + NOT_A_REFERENCE + r"[\"']?(?P<value>[^\s\"']+)",
     re.IGNORECASE,
 )
 
 # --password/--token/--secret/--api-key as "=value" or " value", and mysql-style -p<value>.
 PASSWORD_FLAG = re.compile(
-    r"(?:--(?:password|token|secret|api-key)(?:=|\s+)|(?<!\S)-p(?=\S))(?P<value>\S+)"
+    r"(?:--(?:password|token|secret|api-key)(?:=|\s+)|(?<!\S)-p(?=\S))" + NOT_A_REFERENCE + r"(?P<value>\S+)"
 )
 
 # Order matters for the label: the first shape that matches names the finding.

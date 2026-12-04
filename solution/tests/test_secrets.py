@@ -22,6 +22,13 @@ UNMATCHED = [
     "see https://example.com/docs",
     "set DB_PASSWORD in .env",
     "npm run build -p",
+    "DB_" + "PASSWORD=$" + "DB_PASSWORD ./run",
+    "export API_" + "KEY=${" + "API_KEY}",
+    "TOKEN=" + "<your token>",
+    "run --" + "token <" + "token> now",
+    "curl --" + "password=$" + "PW",
+    "DB_" + "PASSWORD=" + "[secret]",
+    "the primary key = id column",
 ]
 
 
