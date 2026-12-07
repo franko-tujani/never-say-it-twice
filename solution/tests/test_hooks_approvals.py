@@ -53,6 +53,24 @@ class RepeatedApprovalTest(unittest.TestCase):
         self.assertIsNone(self.prompt("push and merge"))
         self.assertEqual(self.prompt("Push, and merge!"), approval("push merge"))
 
+    def test_refusals_and_questions_do_not_count(self):
+        for text in ("don't merge it", "no, do not merge it", "wait, merge it?", "merge it?"):
+            with self.subTest(text=text):
+                self.prompt(text)
+                self.assertNotIn("approved", self.prompt(text) or "")  # the decision nudge may still fire
+
+    def test_plain_instructions_do_not_count(self):
+        for text in ("run the tests", "update the README"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.prompt(text))
+                self.assertIsNone(self.prompt(text))
+
+    def test_affirmed_instruction_counts_with_action_key_only(self):
+        self.assertIsNone(self.prompt("yes, run the tests"))
+        self.assertEqual(self.prompt("Yes, run the tests"), approval("run"))
+        text = (self.data / "sessions" / "s1.json").read_text(encoding="utf-8")
+        self.assertNotIn("tests", text)
+
     def test_long_prompt_does_not_count(self):
         long_prompt = "please merge the branch once the tests have all passed on this laptop"
         self.assertIsNone(self.prompt(long_prompt))

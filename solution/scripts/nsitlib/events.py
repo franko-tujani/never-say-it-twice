@@ -297,19 +297,31 @@ NUDGE = ("nsit: this message may state a decision, correction or reason. "
 
 ACTION_WORDS = {"open", "merge", "push", "commit", "deploy", "release", "publish", "ship", "run", "apply",
                 "create", "delete", "install", "update"}
-# affirmations and filler; "from" and "on" let "from now on, merge it" count as "merge"
-FILLER_WORDS = {"yes", "yep", "yeah", "ok", "okay", "sure", "go", "ahead", "please", "just", "it", "them",
-                "that", "this", "and", "now", "do", "from", "on"}
+AFFIRMATIONS = {"yes", "yep", "yeah", "ok", "okay", "sure", "please"}
+FILLER_WORDS = AFFIRMATIONS | {"go", "ahead", "just", "it", "them", "that", "this", "and", "now", "do"}
+REFUSAL_WORDS = {"no", "not", "dont", "never", "stop", "wait", "cancel"}
 MAX_APPROVAL_WORDS = 8
 APPROVALS_FOR_NUDGE = 2
 
 
 def approval_key(prompt: str) -> Optional[str]:
-    """The action a short approval is for ("yes, open it" -> "open"), or None when it is not one."""
-    words = re.sub(r"[^\w\s]", "", prompt.lower()).split()
-    if len(words) > MAX_APPROVAL_WORDS or not ACTION_WORDS.intersection(words):
+    """The action words of a short approval ("yes, open it" -> "open"), or None when it is not one.
+
+    Only action words are kept, so nothing else from the prompt is stored or shown."""
+    if prompt.rstrip().endswith("?"):
         return None
-    return " ".join(w for w in words if w not in FILLER_WORDS) or None
+    text = prompt.lower().replace("from now on", " ").replace("\u2019", "'")
+    words = re.sub(r"[^\w\s]", "", text).split()
+    if len(words) > MAX_APPROVAL_WORDS or REFUSAL_WORDS.intersection(words):
+        return None
+    actions = list(dict.fromkeys(w for w in words if w in ACTION_WORDS))
+    if not actions:
+        return None
+    # it must read as an approval: an affirmation, or hardly anything besides filler and the action
+    affirmed = AFFIRMATIONS.intersection(words) or "go ahead" in " ".join(words)
+    if not affirmed and len([w for w in words if w not in FILLER_WORDS]) > 2:
+        return None
+    return " ".join(actions)
 
 
 def _repeated_approval(prompt: str, session_id: object) -> Optional[str]:
