@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
+from .checkfiles import CHECKS_DIR, added_lines, candidate_lines, run_check, text_after
 from .checks import housekeeping, today
 from .hookio import context, data_dir, deny, log_error
 from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
@@ -44,11 +46,12 @@ def rule_broken_by(rule: Rule, tool_name: str, tool_input: dict, root: Path, cwd
         if command_matches(rule.breaks_run, command):
             return True
         # "rel/" lets a directory argument (rm -rf src/checkout) hit a `src/checkout/**` glob
-        return any(not rel.startswith(".claude/")
-                   and (path_matches(rule.breaks_edit, rel) or path_matches(rule.breaks_edit, rel + "/"))
+        return not rule.has_check and any(
+            not rel.startswith(".claude/")
+            and (path_matches(rule.breaks_edit, rel) or path_matches(rule.breaks_edit, rel + "/"))
                    for rel in bash_written_paths(command, root, cwd))
     rel = edited_path(tool_name, tool_input, root)
-    if rel is None or rel.startswith(".claude/"):
+    if rel is None or rel.startswith(".claude/") or rule.has_check:  # a check rule judges lines, not paths
         return False
     return path_matches(rule.breaks_edit, rel)
 
@@ -82,6 +85,52 @@ def _break_note(rule: Rule) -> str:
     if count >= 2:
         note += "\nPropose to the person turning this rule into a block (one-word yes)."
     return note
+
+
+def _with_line(note: str, line: int) -> str:
+    first, sep, rest = note.partition("\n")
+    return "%s (line %d)%s%s" % (first, line, sep, rest)
+
+
+CHECK_BUDGET_SECONDS = 6
+
+
+def _check_hits(payload: dict, root: Path) -> List[Tuple[Rule, int]]:
+    """Rules whose check file flags a line this Edit, MultiEdit or Write adds; the line is 1-based."""
+    tool_name = payload.get("tool_name") or ""
+    tool_input = payload.get("tool_input")
+    if tool_name not in ("Edit", "Write", "MultiEdit") or not isinstance(tool_input, dict):
+        return []
+    rel = edited_path(tool_name, tool_input, root)
+    if rel is None or rel.startswith(".claude/"):
+        return []
+    rules = [r for r in load_rules(root)[0] if r.breaks_check and path_matches(r.breaks_edit, rel)]
+    if not rules:
+        return []
+    current: Optional[str]
+    try:
+        current = (root / rel).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        current = None
+    except (OSError, UnicodeDecodeError):
+        return []
+    if current is None and tool_name == "Write":
+        current = ""  # a new file: every line is added
+    after = text_after(tool_name, tool_input, current)
+    if after is None:
+        return []
+    lines = after.splitlines()
+    added = added_lines(current or "", after)
+    hits: List[Tuple[Rule, int]] = []
+    started = time.monotonic()
+    for rule in rules:
+        if time.monotonic() - started > CHECK_BUDGET_SECONDS or any(r.block for r, _ in hits):
+            break  # the hook has 10 s; unchecked rules fail open
+        indexes = candidate_lines(lines, added, rule.slug)
+        found = run_check(root / CHECKS_DIR / (rule.breaks_check or ""), lines, indexes) if indexes else None
+        if found:
+            hits.append((rule, min(found) + 1))
+    return hits
 
 
 def _reminder(rule: Rule) -> str:
@@ -163,6 +212,19 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         if blocking:
             deny_reason = _blocked_reason(blocking[0])
             record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug])  # a working block is a use
+    if not deny_reason:
+        try:
+            hits = _check_hits(payload, root)
+            blocked = [(r, n) for r, n in hits if r.block]
+            if blocked:
+                deny_reason = _with_line(_blocked_reason(blocked[0][0]), blocked[0][1])
+                record_hit(ProjectState.load(data_dir(), root), [blocked[0][0].slug])
+            elif hits and isinstance(payload.get("tool_use_id"), str):
+                state = SessionState.load(data_dir(), payload.get("session_id"))
+                state.checks[payload["tool_use_id"]] = [[r.slug, n] for r, n in hits]
+                state.save()
+        except Exception as exc:  # a broken check must not lose the other results
+            log_error(exc, "PreToolUse check")
     if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
@@ -343,8 +405,23 @@ def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
         contexts.append(fix)
     broken = [r for r in _broken_rules(payload, root) if not r.block]
     contexts += [_break_note(r) for r in broken]
-    if broken:
-        record_hit(ProjectState.load(data_dir(), root), [r.slug for r in broken])
+    slugs = [r.slug for r in broken]
+    use_id = payload.get("tool_use_id")
+    try:
+        state = SessionState.load(data_dir(), payload.get("session_id"))
+        if isinstance(use_id, str) and use_id in state.checks:
+            pending = state.checks.pop(use_id)
+            state.save()
+            rules = {r.slug: r for r in load_rules(root)[0]}
+            for slug, line in pending:
+                rule = rules.get(slug)
+                if rule is not None and not rule.block:
+                    contexts.append(_with_line(_break_note(rule), line))
+                    slugs.append(slug)
+    except Exception as exc:  # a state failure must not lose the other results
+        log_error(exc, "PostToolUse check")
+    if slugs:
+        record_hit(ProjectState.load(data_dir(), root), slugs)
     return _output("PostToolUse", contexts, None)
 
 

@@ -100,5 +100,19 @@ class UnusedRulesTest(unittest.TestCase):
         self.assertNotIn("Unused:", text)
 
 
+class UnusedBackedByTest(unittest.TestCase):
+    def test_unused_rule_names_its_check(self):
+        data = support.temp_dir(self)
+        project = support.make_project(self, {
+            "src/x.py": "x",
+            ".claude/rules/team.md": rule('paths: ["src/**"]\nbacked-by: "eslint.config.js"'),
+        })
+        for _ in range(20):
+            code, out, err = support.run_hook("SessionStart", {"session_id": "s"}, project, data, TODAY)
+            self.assertEqual(code, 0, err)
+        text = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(".claude/rules/team.md: no use in the last 20 sessions; backed by eslint.config.js", text)
+
+
 if __name__ == "__main__":
     unittest.main()

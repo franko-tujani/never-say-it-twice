@@ -43,14 +43,30 @@ def safe_session_id(session_id) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "", session_id) or "unknown"
 
 
+def _checks(raw: object) -> Dict[str, List[list]]:
+    """Check hits kept between Pre and Post; anything that isn't [slug, line] pairs is dropped."""
+    result: Dict[str, List[list]] = {}
+    if not isinstance(raw, dict):
+        return result
+    for use_id, hits in raw.items():
+        if isinstance(use_id, str) and isinstance(hits, list):
+            pairs = [[h[0], h[1]] for h in hits if isinstance(h, list) and len(h) == 2 and isinstance(h[0], str)
+                     and isinstance(h[1], int) and not isinstance(h[1], bool)]
+            if pairs:
+                result[use_id] = pairs
+    return result
+
+
 class SessionState:
     """Per-session memory: reminders already shown, failed commands and approval counts."""
 
-    def __init__(self, path: Path, shown: Set[str], failures: List[dict], approvals: Dict[str, int]):
+    def __init__(self, path: Path, shown: Set[str], failures: List[dict], approvals: Dict[str, int],
+                 checks: Optional[Dict[str, List[list]]] = None):
         self.path = path
         self.shown = shown
         self.failures = failures
         self.approvals = approvals  # short-reply hash -> how often the person sent it
+        self.checks = checks if checks is not None else {}  # tool_use_id -> [[slug, line], ...] found by Pre
 
     @classmethod
     def load(cls, data: Path, session_id: str) -> "SessionState":
@@ -65,11 +81,12 @@ class SessionState:
             failures if isinstance(failures, list) else [],
             {k: v for k, v in approvals.items() if isinstance(v, int) and not isinstance(v, bool)}
             if isinstance(approvals, dict) else {},
+            _checks(raw.get("checks")),
         )
 
     def save(self) -> None:
         _write_json_atomic(self.path, {"shown": sorted(self.shown), "failures": self.failures,
-                                         "approvals": self.approvals})
+                                         "approvals": self.approvals, "checks": self.checks})
 
 
 def prune_sessions(data: Path, max_age_days: int = 7) -> None:

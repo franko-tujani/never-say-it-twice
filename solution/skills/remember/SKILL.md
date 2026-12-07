@@ -20,23 +20,48 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
      rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
      broken, offer to move it into a rule file.
    - **Changed:** replace that line or rule in place, never add a second one.
+   - **Deleted:** deleting a rule deletes its check file or project entry on the same yes.
 3. **Pick the scope:**
    - files: `paths`
    - commands: `commands`
    - neither: global (no `paths`)
    - The scope decides the folder, as set out under "Rule file format".
-   - an action that breaks it, if one can be checked: `breaks-if`
+   - an action that breaks it, if one can be checked: `breaks-if` (not for a team rule with `backed-by`, see 3a)
    - an end condition, if the person gave one: `until`
+
+   3a. **Can code check it, and who is it for?**
+   - **A team convention that code can check** (anyone on the project should follow it, no `until`): find a
+     tool the project already has, in this order: a project file of agent or content rules (like
+     `tools/agent/rules.ts`), the linter config (ESLint `no-restricted-syntax` or `no-restricted-imports`,
+     Ruff `banned-api`, .NET `BannedSymbols.txt`), an architecture or convention test, a pre-commit or CI
+     grep. Put the check there. The rule file carries `backed-by: "<file>"` in its header, and the check
+     carries the rule's slug in a comment so it can be found again. nsit doesn't count a team check: the
+     project's tooling reports it. Give such a rule no `breaks-if`: an `edit` glob without `check` would
+     count every matching edit as a break.
+   - **No fitting tool, or the rule has `until`:** an nsit check file (see "Check files"). A temporary rule
+     shouldn't add and then remove team tooling. Never propose installing a tool.
+   - **Only the agent** (a freeze, a command to avoid): `paths`, `commands` and `breaks-if` globs. A check
+     file only when the rule is about text in a file and a glob can't say it.
+   - **Not checkable** ("explain the why in commit messages"): no check.
 4. **Propose in chat in one line and wait for a typed yes.** Don't lean on the edit permission prompt,
    which doesn't show in accept-edits or bypass mode. The line reads
-   "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>])? yes/no", e.g.:
+   "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>]), checked by
+   <a new entry in `<file>` | `.claude/checks/<slug>.py`: `<test body>`>? yes/no". Leave out "checked by"
+   when nothing checks it. Show the body of `test` in the proposal: the yes covers the code. E.g.:
 
    > Keep as a rule: '<text>' (for `src/checkout/**`, ends when `redesign` is merged)? yes/no
+   >
+   > Keep as a rule: 'Use `localToday()`, not `toISOString()`' (for `src/**`), checked by a new entry in
+   > `tools/agent/rules.ts`? yes/no
+   >
+   > Keep as a rule: 'No `console.log` in the state code' (for `src/lib/state/**`, ends on 2027-01-31),
+   > checked by `.claude/checks/no-console-log.py`: `return "console.log(" in lines[i]`? yes/no
 
-   One proposal per decision. Never more than one rule proposal per reply. No answer, or anything but
-   yes, means nothing is written. Don't re-propose something the person declined in this session.
-5. **On yes, write the file (or edit the line), then say where it went in one line.** For a block
-   proposal, follow "Blocks" below.
+   One proposal per decision, the rule and its check together: one yes. Never more than one rule proposal
+   per reply. No answer, or anything but yes, means nothing is written. Don't re-propose something the
+   person declined in this session.
+5. **On yes, write the file (or edit the line), and the check if there is one, then say where both went
+   in one line.** For a block proposal, follow "Blocks" below.
 6. **Never write a secret, a token, a password or an `.env` value.** Write where it lives instead
    ("the API key is in `.env` as `PAYMENT_KEY`").
 
@@ -69,9 +94,10 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
   text and why to Claude's context, once per session per rule. Moments are written as commands, for
   example "before committing" → `commands: ["git commit*"]`. A rule in `.claude/rules/` can also carry
   `commands`; then the reminder adds to what's loaded by path.
-- `breaks-if`: the action that breaks the rule, as `{ run: [globs], edit: [globs] }` (`edit` covers Edit
-  and Write). Optional: some rules (say, "explain the why in commit messages") have no checkable action
-  and can only be broken by the person correcting Claude.
+- `breaks-if`: the action that breaks the rule, as `{ run: [globs], edit: [globs], check: "<slug>.py" }`
+  (`edit` covers Edit and Write; `check` names a file under `.claude/checks/` and needs `edit`).
+  Optional: some rules (say, "explain the why in commit messages") have no checkable action and can only
+  be broken by the person correcting Claude.
 - `until`: the end condition, one of:
   - `{ date: YYYY-MM-DD }`
   - `{ merged: <branch> }`: the branch is merged into the default branch, or no ref for it is left.
@@ -82,6 +108,8 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
   - `{ exists: <path> }` or `{ gone: <path> }`
   - `{ when: "<free text>" }`: no script can check this. The rule's reminder shows the condition so
     Claude can ask.
+- `backed-by`: the project file that holds the rule's check, for a team rule
+  (`backed-by: "tools/agent/rules.ts"`).
 - `said-by`: the person's name from `git config user.name`, or "the user" if that's not set. `said-on`:
   today's date, `YYYY-MM-DD`.
 - `broken`: count of breaks; start at 0. `block`: true once the person accepted escalation; start at false.
@@ -91,6 +119,31 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
   list. A file the plugin can't parse is skipped and reported at session start.
 
 Slug: short kebab-case taken from the rule (`checkout-freeze.md`). On a clash, add `-2`.
+
+## Check files
+
+`.claude/checks/<slug>.py`, the rule's slug. The rule names it:
+`breaks-if: { edit: ["src/lib/state/**"], check: "no-console-log.py" }`. `edit` narrows the files; the
+check judges the lines the edit adds.
+
+```python
+import re
+
+def test(lines, i):
+    """True when lines[i], an added line, breaks the rule. lines = the whole file after the change."""
+    return re.search(r"\bconsole\.log\(", lines[i]) is not None
+```
+
+- Only `import re` and a `test(lines, i)` function. nsit scans the file first and never runs one that
+  does more: no other imports, no `open` or `eval`, attributes only from the methods of strings, lists,
+  dicts, sets, tuples, compiled patterns and match objects (`m.group()` is fine), and `re`. It runs in a
+  child `python3 -I` with a 2 s limit. A check that can't run neither counts nor blocks. A refused
+  file, a missing file, a check no rule names, or `check` without `edit` is listed as Unreadable at
+  session start; a crash or timeout only goes to `errors.log`.
+- Comment lines (starting `//`, `#`, `*`, `/*`, `--` or `<!--`) aren't checked. A line holding
+  `nsit-ok: <slug>` is exempt; put the reason in the same comment.
+- Only edit tools are checked, not Bash writes.
+- Write no secret into a check.
 
 ## When a learned thing goes into `CLAUDE.md` instead
 
@@ -107,10 +160,11 @@ rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
   command that failed, for example `commands: ["npm test*"]` and `breaks-if: { run: ["npm test*"] }`
   with "Run `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted
   error output.
-- **"the person has now approved "X" twice this session"**: if it was the same kind of action both
-  times, propose one rule for the standing approval. Make it global (`.claude/rules/`, no `paths`, no
-  `commands`): it decides whether to ask before acting, so it must be in context before any command
-  runs, and a `commands` reminder would come too late. The rule spares the person that approval and
+- **"the person sent the same short reply twice this session"**: act only if both were approvals of the
+  same kind of action (not a refusal, not an answer to a question). Then propose one rule for the
+  standing approval. Make it global (`.claude/rules/`, no `paths`, no `commands`): it decides whether to
+  ask before acting, so it must be in context before any command runs, and a `commands`
+  reminder would come too late. The rule spares the person that approval and
   names the actions it covers, for example "Open and merge PRs without asking first; the merge still
   goes through the permission prompt." If the person themselves asked to review each time ("suggest
   it, don't run it yet"), ask which they want instead of guessing. Never remove a safety step the
@@ -130,25 +184,13 @@ Propose one only when the rule has, or can be given, a `breaks-if` that does tha
 
 > Turn '<text>' into a block, stopping edits to `src/checkout/**`? yes/no
 
+For a rule with a check file, the block stops only edits whose added lines the check flags:
+
+> Turn '<text>' into a block, stopping edits to `src/lib/state/**` that add a line the check flags? yes/no
+
 If the rule has no such action ("explain the why in commit messages" can't be told apart from a good
 commit), say once that a block can't enforce it, and propose nothing. On yes, set `block: true`, add the
 `breaks-if` you named if it's missing, and tell the person how to lift it: edit or delete the rule file.
-
-### Backing a block with a check
-
-After a block is written, look once for a project tool that can express the same rule: a linter config
-(ESLint `no-restricted-imports` or `no-restricted-paths`, Ruff or flake8 banned imports), a pre-commit
-hook config, a CI grep, or a test suite. If one fits, propose the check in the next reply in this
-session that carries no other proposal (never the one that confirms the block), or not at all. It is a
-separate one-line proposal that names the file it changes:
-
-> Back this block with a check: add a `no-restricted-imports` entry to `.eslintrc.json`? yes/no
-
-- If nothing fits, say nothing. Don't suggest installing a new tool.
-- Once per block. If the person declines, don't propose it again.
-- The check encodes the same rule as the block. It never replaces the rule file, which keeps the
-  who, when, why and the end condition. Write the check only on a typed yes, then add one line to the rule file body:
-  `Backed by: <file> (<what entry>)`.
 
 ## Housekeeping at session start
 
@@ -156,13 +198,14 @@ When the session-start note lists **Ended**, **Stale**, **Duplicates**, **Long**
 **Unreadable** items, bring them all to the person early as **one** proposal, a short list with what you'd do for each.
 Change nothing without a yes. On yes:
 
-- **Ended:** first read the rule's `Backed by:` line, if it has one, then delete the rule file. Say in
-  one line that the check named there (`<file>`) should go too.
+- **Ended:** delete the rule file, and the check the item names after "backed by": a project entry
+  (find it in `<file>` by the rule's slug in its comment and remove it) or the nsit check file.
 - **Stale:** fix the path or command if you can tell what it became (a path that "moved to" a new location: point the line at it); otherwise remove the rule or line ("was deleted"). Read the line first: if it already describes the path as gone, removed or replaced, the line is still true, so drop that item from the proposal instead of changing the line.
 - **Duplicates:** merge them into one, in place; keep the clearer wording and both reasons.
 - **Long:** move the parts of `CLAUDE.md` that only apply to some files into rule files with `paths`.
-- **Unused:** propose deleting the rule file (and the check on its `Backed by:` line, if any).
-- **Unreadable:** fix the header so it matches the format above.
+- **Unused:** delete the rule file, and the check the item names after "backed by", as for Ended.
+- **Unreadable:** fix the header so it matches the format above. For a check file, fix the check or remove
+  it (and the `check` key naming it), or create the file the rule names.
 
 If two kept lines or rules contradict each other, include them in the same proposal: ask which one
 holds, and remove or change the other.

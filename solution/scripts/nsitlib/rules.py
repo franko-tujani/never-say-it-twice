@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -163,6 +164,28 @@ class Rule:
     @property
     def breaks_edit(self) -> List[str]:
         return self._breaks("edit")
+
+    @property
+    def has_check(self) -> bool:
+        """The rule has a check key, usable or not: such a rule is judged by its check, never by edit globs."""
+        breaks = self.fields.get("breaks-if")
+        return isinstance(breaks, dict) and "check" in breaks
+
+    @property
+    def breaks_check(self) -> Optional[str]:
+        """File name of the check under .claude/checks/, or None when the rule names none."""
+        breaks = self.fields.get("breaks-if")
+        name = breaks.get("check") if isinstance(breaks, dict) else None
+        if not isinstance(name, str):
+            return None
+        name = os.path.basename(name)
+        return name if name.endswith(".py") else None
+
+    @property
+    def backed_by(self) -> Optional[str]:
+        """The project file that checks this rule (`backed-by:`), or None."""
+        value = self.fields.get("backed-by")
+        return value if isinstance(value, str) and value else None
 
     @property
     def until(self) -> Optional[dict]:
