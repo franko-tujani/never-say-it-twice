@@ -34,7 +34,7 @@ class CheckFilesTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return out["hookSpecificOutput"] if out else None
 
-    def edit(self, rel, new, use_id="t1", old="const t = d.toISOString();\n"):
+    def edit(self, rel, new, old="const t = d.toISOString();\n"):
         return {"file_path": str(self.project / rel), "old_string": old, "new_string": old + new}
 
     def both(self, tool_input, tool="Edit", use_id="t1"):
@@ -134,6 +134,32 @@ class CheckFilesTest(unittest.TestCase):
     def test_orphan_check_file_reported(self):
         (self.project / ".claude/checks/other.py").write_text(CHECK, encoding="utf-8")
         self.assertIn(".claude/checks/other.py: no rule names this check", self.start())
+
+    def test_write_over_existing_file_counts_only_new_lines(self):
+        _, post = self.both({"file_path": str(self.project / "src/a.ts"),
+                             "content": "const t = d.toISOString();\nconst y = 1;\n"}, "Write")
+        self.assert_no_break(post)
+
+    def test_missing_check_fails_open(self):
+        self.set_rule(RULE.replace("block: false", "block: true"))
+        (self.project / CHECK_PATH).unlink()
+        pre, post = self.both(self.edit("src/a.ts", MATCH + "\n"))
+        self.assertIsNone(pre)
+        self.assert_no_break(post)
+        self.assertIn(".claude/learned/local-today.md: names a check file that doesn't exist", self.start())
+
+    def test_unusable_check_name_never_blocks(self):
+        for value in ('"local-today"', "3"):
+            self.set_rule(RULE.replace("block: false", "block: true").replace('"local-today.py"', value))
+            pre, post = self.both(self.edit("src/a.ts", "const y = 1;\n"))
+            self.assertIsNone(pre)
+            self.assert_no_break(post)
+            self.assertIn(".claude/learned/local-today.md: breaks-if check must name a .py file", self.start())
+
+    def test_check_rule_run_globs_still_fire(self):
+        self.set_rule(RULE.replace('check: "local-today.py"', 'run: ["npm install*"], check: "local-today.py"'))
+        _, post = self.both({"command": "npm install left-pad"}, "Bash")
+        self.assertIn("broke rule local-today", post["additionalContext"])
 
     def test_secret_in_check_file_denied(self):
         out = self.hook("PreToolUse", "Write", {"file_path": str(self.project / ".claude/checks/x.py"),

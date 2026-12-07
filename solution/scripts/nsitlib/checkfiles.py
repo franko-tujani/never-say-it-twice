@@ -147,12 +147,17 @@ def check_problems(root: Path, rules: list) -> List[str]:
     items: List[str] = []
     named = set()
     for rule in rules:
+        if not rule.has_check:
+            continue
         name = rule.breaks_check
         if name is None:
+            items.append("%s: breaks-if check must name a .py file" % rule.rel)
             continue
         named.add(name)
         if not rule.breaks_edit:
             items.append("%s: breaks-if has check but no edit globs" % rule.rel)
+        if not (root / CHECKS_DIR / name).is_file():
+            items.append("%s: names a check file that doesn't exist" % rule.rel)
     folder = root / CHECKS_DIR
     try:
         files = sorted(p for p in folder.glob("*.py") if p.is_file())

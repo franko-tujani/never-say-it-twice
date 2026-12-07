@@ -166,6 +166,12 @@ class Rule:
         return self._breaks("edit")
 
     @property
+    def has_check(self) -> bool:
+        """The rule has a check key, usable or not: such a rule is judged by its check, never by edit globs."""
+        breaks = self.fields.get("breaks-if")
+        return isinstance(breaks, dict) and "check" in breaks
+
+    @property
     def breaks_check(self) -> Optional[str]:
         """File name of the check under .claude/checks/, or None when the rule names none."""
         breaks = self.fields.get("breaks-if")

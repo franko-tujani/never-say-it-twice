@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -81,6 +82,14 @@ class ScanTests(unittest.TestCase):
 
     def test_syntax_error(self):
         self.assertEqual(checkfiles.scan_check("def test(:\n"), "can't be parsed")
+
+
+@unittest.skipIf(sys.version_info < (3, 10), "match needs Python 3.10")
+class MatchClassTests(unittest.TestCase):
+    def test_match_class_attributes_held_to_allow_list(self):
+        for attr, why in (("__class__", "uses __class__"), ("gi_frame", "uses gi_frame")):
+            src = "def test(lines, i):\n    match lines:\n        case list(%s=y):\n            return True\n" % attr
+            self.assertEqual(checkfiles.scan_check("import re\n" + src), why)
 
 
 class TextAfterTests(unittest.TestCase):
