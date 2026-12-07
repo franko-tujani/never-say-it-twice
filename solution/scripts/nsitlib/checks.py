@@ -16,7 +16,8 @@ from .rules import Rule, _header_end, load_rules
 from .state import ProjectState, session_number
 
 NOTE_INTRO = ("nsit housekeeping. Bring these to the person as one proposal early in this session; "
-              "change nothing without a yes:")
+              "change nothing without a yes. If a listed line already says the path is gone, "
+              "it is still true, so leave it out of the proposal:")
 
 
 def _git(root: Path, *args: str) -> Optional[subprocess.CompletedProcess]:
@@ -206,6 +207,23 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     return reasons
 
 
+GONE_WORDS = re.compile(r"\b(?:no|not|removed|deleted|gone|dropped|replaced|without|instead of|no longer|"
+                        r"moved|renamed)\b", re.IGNORECASE)
+GONE_REACH = 40
+
+
+def _says_gone(line: str, token: str) -> bool:
+    """Does the line itself say the path is gone? Looks for such a word within 40 characters of the token.
+
+    Words inside other backticks are names, not prose: `gone.py` says nothing."""
+    at = line.find("`" + token + "`")
+    if at < 0:
+        return False
+    before = line[max(0, at - GONE_REACH):at]
+    after = line[at + len(token) + 2:at + len(token) + 2 + GONE_REACH]
+    return any(GONE_WORDS.search(re.sub(r"`[^`]*`?", " ", side)) for side in (before, after))
+
+
 def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, int, str, str]]:
     """(file, line, token, claimed path) of each backticked path that is neither at the root nor next to the file."""
     try:
@@ -223,7 +241,7 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[T
         elif not in_fence:
             for token in BACKTICKED.findall(lines[number]):
                 claimed = _claimed_file(token, root)
-                if claimed and not (root / claimed).exists() and not (path.parent / claimed).exists():
+                if claimed and not _says_gone(lines[number], token) and not (root / claimed).exists() and not (path.parent / claimed).exists():
                     items.append((rel, number + 1, token, claimed))
     return items
 

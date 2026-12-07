@@ -147,7 +147,7 @@ class SessionStartStaleTest(unittest.TestCase):
     def test_prose_tokens_not_reported(self):
         p = make_project(self, {"src/a.py": "x", "src/b.py": "x", "src/old/c.py": "x", "CLAUDE.md": (
             "Send `application/json`, use `and/or`, call `/api/users`, see `os.path`.\n"
-            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` is gone.\n")})
+            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` is stale.\n")})
         git(p, "rm", "-q", "src/b.py")
         git(p, "commit", "-qm", "drop")
         text = start(self, p)
@@ -168,13 +168,41 @@ class SessionStartStaleTest(unittest.TestCase):
         p = make_project(self, {"app/src/lib.rs": "x", "app/src/services/x.rs": "x",
                                 "app/src/services/y.rs": "x", "CLAUDE.md": (
             "Entry is `lib.rs`; sync lives in `services/x.rs` and `services/`.\n"
-            "Mind `.rs` files. Gone: `services/y.rs`.\n")})
+            "Mind `.rs` files. Dead: `services/y.rs`.\n")})
         git(p, "rm", "-q", "app/src/services/y.rs")
         git(p, "commit", "-qm", "drop")
         text = start(self, p)
         for present in ("lib.rs", "services/x.rs", "`services/`", "`.rs`"):
             self.assertNotIn(present, text)
         self.assertIn("CLAUDE.md:2: `services/y.rs` was deleted", text)
+
+    def deleted_project(self, claude_md: str, *names: str):
+        p = make_project(self, {name: "x" for name in names} | {"CLAUDE.md": claude_md})
+        for name in names:
+            git(p, "rm", "-q", name)
+        git(p, "commit", "-qm", "drop")
+        return p
+
+    def test_line_that_already_says_the_file_is_gone_is_not_reported(self):
+        p = self.deleted_project("SvelteKit 3 has no `old.config.js`.\n", "old.config.js")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_plain_line_naming_a_deleted_file_is_still_reported(self):
+        p = self.deleted_project("Config lives in `old.config.js`.\n", "old.config.js")
+        self.assertIn("CLAUDE.md:1: `old.config.js` was deleted", start(self, p))
+
+    def test_moved_wording_hides_the_line(self):
+        p = self.deleted_project("The helpers moved from `src/a.py`.\n", "src/a.py")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_no_far_from_the_path_does_not_hide_it(self):
+        line = "There is no doubt about it, and this long sentence goes on and on before it says see `old.config.js`.\n"
+        p = self.deleted_project(line, "old.config.js")
+        self.assertIn("`old.config.js` was deleted", start(self, p))
+
+    def test_stale_section_says_a_gone_line_is_still_true(self):
+        p = self.deleted_project("Config lives in `old.config.js`.\n", "old.config.js")
+        self.assertIn("already says the path is gone, it is still true", start(self, p))
 
 
 if __name__ == "__main__":
