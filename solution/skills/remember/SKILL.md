@@ -26,42 +26,27 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
    - commands: `commands`
    - neither: global (no `paths`)
    - The scope decides the folder, as set out under "Rule file format".
-   - an action that breaks it, if one can be checked: `breaks-if` (not for a team rule with `backed-by`, see 3a)
+   - an action that breaks it, if a glob can name it (a freeze, a command to avoid): `breaks-if` with
+     `edit` or `run`. A rule about text in a file ("no `console.log` in the state code") gets none yet:
+     an `edit` glob alone would count every edit there as a break.
    - an end condition, if the person gave one: `until`
 
-   3a. **Can code check it, and who is it for?**
-   - **A team convention that code can check** (anyone on the project should follow it, no `until`): find a
-     tool the project already has, in this order: a project file of agent or content rules (like
-     `tools/agent/rules.ts`), the linter config (ESLint `no-restricted-syntax` or `no-restricted-imports`,
-     Ruff `banned-api`, .NET `BannedSymbols.txt`), an architecture or convention test, a pre-commit or CI
-     grep. Put the check there. The rule file carries `backed-by: "<file>"` in its header, and the check
-     carries the rule's slug in a comment so it can be found again. nsit doesn't count a team check: the
-     project's tooling reports it. Give such a rule no `breaks-if`: an `edit` glob without `check` would
-     count every matching edit as a break.
-   - **No fitting tool, or the rule has `until`:** an nsit check file (see "Check files"). A temporary rule
-     shouldn't add and then remove team tooling. Never propose installing a tool.
-   - **Only the agent** (a freeze, a command to avoid): `paths`, `commands` and `breaks-if` globs. A check
-     file only when the rule is about text in a file and a glob can't say it.
-   - **Not checkable** ("explain the why in commit messages"): no check.
+   3a. **No check yet.** A new rule is the rule file only: no check file, no entry in the project's
+   tooling, no `backed-by`. A check comes when the rule has been broken twice (see "Blocks"), or now if
+   the person asks for one with the rule ("enforce it", "add a check", "block it"): then follow "Checks"
+   and name the check in the proposal.
 4. **Propose in chat in one line and wait for a typed yes.** Don't lean on the edit permission prompt,
    which doesn't show in accept-edits or bypass mode. The line reads
-   "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>]), checked by
-   <a new entry in `<file>` | `.claude/checks/<slug>.py`: `<test body>`>? yes/no". Leave out "checked by"
-   when nothing checks it. Show the body of `test` in the proposal: the yes covers the code. E.g.:
+   "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>])? yes/no", e.g.:
 
-   > Keep as a rule: '<text>' (for `src/checkout/**`, ends when `redesign` is merged)? yes/no
-   >
-   > Keep as a rule: 'Use `localToday()`, not `toISOString()`' (for `src/**`), checked by a new entry in
-   > `tools/agent/rules.ts`? yes/no
-   >
-   > Keep as a rule: 'No `console.log` in the state code' (for `src/lib/state/**`, ends on 2027-01-31),
-   > checked by `.claude/checks/no-console-log.py`: `return "console.log(" in lines[i]`? yes/no
+   > Keep as a rule: 'Leave the checkout page alone' (for `src/checkout/**`, ends when `redesign` is
+   > merged)? yes/no
 
-   One proposal per decision, the rule and its check together: one yes. Never more than one rule proposal
-   per reply. No answer, or anything but yes, means nothing is written. Don't re-propose something the
-   person declined in this session.
-5. **On yes, write the file (or edit the line), and the check if there is one, then say where both went
-   in one line.** For a block proposal, follow "Blocks" below.
+   Add ", checked by ..." only when the person asked for a check ("Checks" shows how). One proposal per
+   decision: one yes. Never more than one rule proposal per reply. No answer, or anything but yes, means
+   nothing is written. Don't re-propose something the person declined in this session.
+5. **On yes, write the file (or edit the line), then say where it went in one line.** Nothing more: no
+   install, no test run, no commit, unless the person asks. For a block proposal, follow "Blocks" below.
 6. **Never write a secret, a token, a password or an `.env` value.** Write where it lives instead
    ("the API key is in `.env` as `PAYMENT_KEY`").
 
@@ -119,6 +104,34 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
   list. A file the plugin can't parse is skipped and reported at session start.
 
 Slug: short kebab-case taken from the rule (`checkout-freeze.md`). On a clash, add `-2`.
+
+## Checks
+
+For a rule code can check, when the person asks for a check or the rule has been broken twice. Who the
+rule is for decides where the check lives:
+
+- **A team convention** (anyone on the project should follow it, no `until`): a tool the project already
+  has, in this order: a project file of agent or content rules (like `tools/agent/rules.ts`), the linter
+  config (ESLint `no-restricted-syntax` or `no-restricted-imports`, Ruff `banned-api`, .NET
+  `BannedSymbols.txt`), an architecture or convention test, a pre-commit or CI grep. Put the check
+  there. The rule file carries `backed-by: "<file>"` in its header, and the check carries the rule's slug
+  in a comment so it can be found again. nsit doesn't count a team check: the project's tooling reports
+  it. Give such a rule no `breaks-if`.
+- **No fitting tool, a rule with `until`, or an agent-only rule about text a glob can't say:** an nsit
+  check file (see "Check files"). A temporary rule shouldn't add and then remove team tooling. Never
+  propose installing a tool.
+- **Not checkable** ("explain the why in commit messages"): no check; say so once.
+
+The proposal names the check, and shows a check file's `test` body, since the yes covers the code:
+
+> Keep as a rule: 'Use `localToday()`, not `toISOString()`' (for `src/**`), checked by a new entry in
+> `tools/agent/rules.ts`? yes/no
+>
+> Keep as a rule: 'No `console.log` in the state code' (for `src/lib/state/**`, ends on 2027-01-31),
+> checked by `.claude/checks/no-console-log.py`: `return "console.log(" in lines[i]`? yes/no
+
+Write the entry or the file and nothing more: a test case only where the neighbouring entries have one;
+no install, no run of the project's suites, no commit, unless the person asks.
 
 ## Check files
 
@@ -198,8 +211,20 @@ For a rule with a check file, the block stops only edits whose added lines the c
 
 > Turn '<text>' into a block, stopping edits to `src/lib/state/**` that add a line the check flags? yes/no
 
+A rule about text in a file ("no `console.log` in the state code") has no glob that matches only the
+forbidden action, and no check yet. At 2 breaks its proposal names the check ("Checks" says where it
+lives), and one yes covers both:
+
+> Turn '<text>' into a block, checked by a new entry in `tools/agent/rules.ts`? yes/no
+>
+> Turn '<text>' into a block, stopping edits to `src/lib/state/**` that add a line
+> `.claude/checks/no-console-log.py` flags: `return "console.log(" in lines[i]`? yes/no
+
+For the first, the project's tooling does the stopping: write the entry and `backed-by`, and leave
+`block` false. For the second, write the check file, name it in `breaks-if`, and set `block: true`.
+
 If the rule has no such action ("explain the why in commit messages" can't be told apart from a good
-commit), say once that a block can't enforce it, and propose nothing. On yes, set `block: true`, add the
+commit), say once that a block can't enforce it, and propose nothing. On yes, set `block: true` (a team rule's stays false, as above), add the
 `breaks-if` you named if it's missing, and tell the person how to lift it: edit or delete the rule file.
 
 ## Housekeeping at session start

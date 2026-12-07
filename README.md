@@ -19,7 +19,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 
 - **Repeated failures across sessions.** A Bash command (by its scrubbed fingerprint) that fails in 3 sessions, with no rule whose `commands` covers it, gets one note in that session asking Claude to find out how the project does it and propose a rule. When the same command later works, its count is cleared, so an ordinary red-then-green test run never adds up.
 - **Retiring unused rules.** Once 20 sessions have been counted, session start lists under **Unused** each scoped rule (with `paths` or `commands`) said at least 14 days ago that hasn't been used in the last 20 sessions; Claude proposes deleting it. A use is Claude Code loading a `.claude/rules/` file, a reminder before a command, a block that denies, or a counted break. Only a new or cleared session counts, not a resume or a compaction.
-- **Rules with checks.** When code can check a rule, the proposal names the check and one yes covers both. A team convention goes into the project's own tooling (a rules file, a linter config, a convention test, a CI grep) and the rule file gets `backed-by: "<file>"`. A rule with no fitting tool, with `until`, or an agent-only rule about text a glob can't say gets a Python check file, `.claude/checks/<slug>.py`, that judges the lines an edit adds. The proposal shows its `test` body. Check files are scanned first, run in a child process with a 2 s limit, and may import only `re`. `/nsit:rules` shows the Check column, and Ended or Unused items name the check so it goes with the rule.
+- **Rules with checks.** A remark gets the plain rule. A check comes when the rule has been broken twice, or when you ask for one ("enforce it"): the proposal names it and one yes covers both. A team convention's check goes into the project's own tooling (a rules file, a linter config, a convention test, a CI grep) and the rule file gets `backed-by: "<file>"`. A rule with no fitting tool, with `until`, or an agent-only rule about text a glob can't say gets a Python check file, `.claude/checks/<slug>.py`, that judges the lines an edit adds. The proposal shows its `test` body. Check files are scanned first, run in a child process with a 2 s limit, and may import only `re`. `/nsit:rules` shows the Check column, and Ended or Unused items name the check so it goes with the rule.
 
 No rule or CLAUDE.md line is written without your yes. The hooks do update `broken:` counts and session state on their own. Session-start findings come as one proposal, not a stream of messages.
 
@@ -145,7 +145,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-197 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
+201 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
 
 ## More
 
