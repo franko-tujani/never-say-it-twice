@@ -168,7 +168,7 @@ class SessionStartStaleTest(unittest.TestCase):
         p = make_project(self, {"app/src/lib.rs": "x", "app/src/services/x.rs": "x",
                                 "app/src/services/y.rs": "x", "CLAUDE.md": (
             "Entry is `lib.rs`; sync lives in `services/x.rs` and `services/`.\n"
-            "Mind `.rs` files. Dead: `services/y.rs`.\n")})
+            "Mind `.rs` files. Gone: `services/y.rs`.\n")})
         git(p, "rm", "-q", "app/src/services/y.rs")
         git(p, "commit", "-qm", "drop")
         text = start(self, p)
@@ -209,6 +209,15 @@ class SessionStartStaleTest(unittest.TestCase):
                 "`ssr = false`). SvelteKit 3 has no `svelte.config.js` and refuses to start if one exists.\n")
         p = self.deleted_project(line, "svelte.config.js")
         self.assertNotIn("Stale:", start(self, p))
+
+    def test_weak_words_hide_only_right_before_the_token(self):
+        for line, hidden in (("Do not edit `src/x.py`.", False), ("Use `src/x.py` for A, no exceptions.", False),
+                             ("See `src/x.py`. Not relevant elsewhere.", False), ("It has no `src/x.py`.", True),
+                             ("`src/x.py` was removed in the refactor.", True),
+                             ("Use `src/x.py` or `src/x.py`, no `src/x.py` now.", False)):
+            with self.subTest(line=line):
+                text = start(self, self.deleted_project(line + "\n", "src/x.py"))
+                self.assertEqual("Stale:" not in text, hidden)
 
 
 if __name__ == "__main__":

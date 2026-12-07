@@ -207,23 +207,31 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     return reasons
 
 
-GONE_WORDS = re.compile(r"\b(?:no|not|removed|deleted|gone|dropped|replaced|without|instead of|no longer|"
-                        r"moved|renamed)\b", re.IGNORECASE)
-GONE_REACH = 40
+# Words that say a path is gone. A weak word counts only right before the token ("has no `x`");
+# a strong one counts anywhere in the token's own clause.
+WEAK_BEFORE = re.compile(r"\b(?:no longer|no|not|without|instead of)\s*$", re.IGNORECASE)
+STRONG = re.compile(r"\b(?:removed|deleted|gone|dropped|replaced|moved|renamed|no longer exists)\b",
+                    re.IGNORECASE)
+CLAUSE_END = ".;:!?\u2014()"
 
 
 def _says_gone(line: str, token: str) -> bool:
-    """Does the line itself say the path is gone? Looks for such a word within 40 characters of the token.
+    """Does the line say the path is gone every time it names it?
 
-    Code spans are blanked out first, on the whole line and keeping positions: words inside
-    backticks are names, not prose (`gone.py` says nothing)."""
-    at = line.find("`" + token + "`")
-    if at < 0:
-        return False
-    end = at + len(token) + 2
+    Only the token's own clause counts, so text up to the nearest . ; : ! ? \u2014 ( ) on each side.
+    Code spans are blanked out first, keeping positions: words inside backticks are names
+    (`gone.py` says nothing)."""
     masked = re.sub(r"`[^`]*`", lambda m: " " * len(m.group()), line)
-    return bool(GONE_WORDS.search(masked[max(0, at - GONE_REACH):at])
-                or GONE_WORDS.search(masked[end:end + GONE_REACH]))
+    found = [m.span() for m in re.finditer(re.escape("`" + token + "`"), line)]
+    return bool(found) and all(_clause_says_gone(masked, start, end) for start, end in found)
+
+
+def _clause_says_gone(masked: str, start: int, end: int) -> bool:
+    clause_start = max(masked.rfind(c, 0, start) for c in CLAUSE_END) + 1
+    ends = [i for i in (masked.find(c, end) for c in CLAUSE_END) if i >= 0]
+    before = masked[clause_start:start]
+    after = masked[end:min(ends) if ends else len(masked)]
+    return bool(WEAK_BEFORE.search(before) or STRONG.search(before) or STRONG.search(after))
 
 
 def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, int, str, str]]:
@@ -243,7 +251,9 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[T
         elif not in_fence:
             for token in BACKTICKED.findall(lines[number]):
                 claimed = _claimed_file(token, root)
-                if claimed and not _says_gone(lines[number], token) and not (root / claimed).exists() and not (path.parent / claimed).exists():
+                if not claimed or (root / claimed).exists() or (path.parent / claimed).exists():
+                    continue
+                if not _says_gone(lines[number], token):
                     items.append((rel, number + 1, token, claimed))
     return items
 
