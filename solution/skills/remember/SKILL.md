@@ -1,6 +1,6 @@
 ---
 name: remember
-description: Use when the person states a decision, a correction, a reason why something is done a certain way, or a temporary constraint worth keeping for later sessions, when a command turned out to be the wrong one for this project and another one worked, or when an nsit hook message points at a failure or a broken rule.
+description: Use when the person states a decision, a correction, a reason why something is done a certain way, or a temporary constraint worth keeping for later sessions, when the person says a kept rule was broken again, when a command turned out to be the wrong one for this project and another one worked, or when an nsit hook message points at a failure or a broken rule.
 ---
 
 # Remember
@@ -15,7 +15,7 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
 2. **Read the existing `CLAUDE.md`, `.claude/rules/` and `.claude/learned/`.** If a line or rule already
    covers it. Open the rule file itself and suggest only changes to fields it doesn't already have (an
    `until`, a `breaks-if`), never ones it already carries:
-   - **Same rule, broken again:** run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" broke <slug>`.
+   - **Same rule, broken again** (the person points out something a kept rule forbids): run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" broke <slug>`.
      At 2 or more, propose a block (see "Blocks"). Skip this when an nsit message already said "this broke
      rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
      broken, offer to move it into a rule file.
@@ -163,8 +163,10 @@ def test(lines, i):
 
 New knowledge goes into a rule file. There is one exception: if it **replaces or corrects a line already
 in `CLAUDE.md`**, edit that line in place ("Use pnpm, not npm. (Franko, 2026-12-04: the lockfile is
-pnpm)") instead of creating a rule that contradicts it. Likewise, a new rule that overlaps an existing
-rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
+pnpm)") instead of creating a rule that contradicts it. Likewise, a new rule that says the same
+thing as an existing rule, or contradicts it, updates that rule's file. A hand-written file that only
+covers the same folder is not an overlap: the new rule gets its own file, so it has its own who, when,
+why and break count. `CLAUDE.md` is otherwise left to its owner.
 
 ## When a command was the wrong one for this project
 
