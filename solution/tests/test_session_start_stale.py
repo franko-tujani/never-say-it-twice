@@ -56,6 +56,29 @@ class SessionStartStaleTest(unittest.TestCase):
         files["Makefile"] += "deploy:\n\techo go\n"
         self.assertNotIn("Stale:", start(self, make_project(self, files)))
 
+    def test_claude_md_bun_script_removed(self):
+        p = make_project(self, {"CLAUDE.md": "```bash\nbun run check   # types\n```\n",
+                                "package.json": '{"scripts": {"test": "x"}}'})
+        self.assertIn('CLAUDE.md:2: command "bun run check" names no package.json script', start(self, p))
+
+    def test_claude_md_inline_npm_script_present_is_quiet(self):
+        p = make_project(self, {"CLAUDE.md": "Run `npm run lint` first.\n",
+                                "package.json": '{"scripts": {"lint": "x"}}'})
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_bun_builtins_and_files_are_not_scripts(self):
+        p = make_project(self, {"CLAUDE.md": "`bun test`, `bun i`, `bun x tsc`, `bun run src/index.ts`, `npm run <name>`\n",
+                                "package.json": '{"scripts": {}}'})
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_non_shell_fence_is_ignored(self):
+        p = make_project(self, {"CLAUDE.md": "```ts\nyarn foo\n```\n", "package.json": '{"scripts": {}}'})
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_dollar_prompt_and_make_target(self):
+        p = make_project(self, {"CLAUDE.md": "```\n$ make deploy\n```\n", "Makefile": "build:\n\techo\n"})
+        self.assertIn("CLAUDE.md:2: make target \"deploy\" doesn't exist", start(self, p))
+
     def test_missing_script_file(self):
         p = make_project(self, {".claude/rules/r.md": rule('commands: ["./scripts/x.sh --fast"]')})
         self.assertIn('file "./scripts/x.sh" doesn\'t exist', start(self, p))

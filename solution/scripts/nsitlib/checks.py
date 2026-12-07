@@ -115,7 +115,7 @@ def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
 # --- stale rules and lines ---------------------------------------------------
 
 MAX_WALKED_FILES = 20000
-NODE_MANAGERS = ("npm", "pnpm", "yarn")
+NODE_MANAGERS = ("npm", "pnpm", "yarn", "bun")
 NODE_SHORTCUTS = ("test", "start", "build")
 NODE_BUILTINS = {"install", "add", "remove", "i", "ci", "exec", "dlx", "x", "why", "publish",
                  "init", "create", "update", "upgrade", "link"}
@@ -153,9 +153,11 @@ def _package_scripts(root: Path) -> Optional[List[str]]:
 
 
 def _node_script_name(words: List[str]) -> Optional[str]:
-    """The package.json script a `npm|pnpm|yarn ...` command runs, or None."""
+    """The package.json script a `npm|pnpm|yarn|bun ...` command runs, or None."""
     if words[0] not in NODE_MANAGERS or len(words) < 2:
         return None
+    if words[0] == "bun":  # bun's own commands (`bun test`, `bun i`) are not scripts
+        return words[2] if words[1] == "run" and len(words) > 2 else None
     if words[1] == "run":
         return words[2] if len(words) > 2 else None
     if words[1] in NODE_SHORTCUTS:
@@ -165,10 +167,8 @@ def _node_script_name(words: List[str]) -> Optional[str]:
     return None
 
 
-def _stale_segment(segment: str, root: Path) -> Optional[str]:
-    words = segment.split()
-    if not words:
-        return None
+def _stale_command(words: List[str], segment: str, root: Path) -> Optional[str]:
+    """Why a package script or make target the command names is gone, or None."""
     name = _node_script_name(words)
     if name is not None:
         scripts = _package_scripts(root)
@@ -180,6 +180,16 @@ def _stale_segment(segment: str, root: Path) -> Optional[str]:
             targets = MAKE_TARGET.findall((root / "Makefile").read_text(encoding="utf-8", errors="replace"))
             if not any(fnmatch.fnmatchcase(t, target) for t in targets):
                 return 'make target "%s" doesn\'t exist' % target
+    return None
+
+
+def _stale_segment(segment: str, root: Path) -> Optional[str]:
+    words = segment.split()
+    if not words:
+        return None
+    reason = _stale_command(words, segment, root)
+    if reason:
+        return reason
     script = None
     if words[0].startswith("./"):
         script = words[0]
@@ -384,6 +394,60 @@ def _strip_dot_slash(path: str) -> str:
     return path[2:] if path.startswith("./") else path
 
 
+SHELL_FENCES = ("", "bash", "sh", "shell", "console")
+TRAILING_COMMENT = re.compile(r"\s+#.*$")
+CLAUDE_MD_FILES = ("CLAUDE.md", ".claude/CLAUDE.md")
+
+
+def claude_md_commands(root: Path, rel: str) -> List[Tuple[int, str]]:
+    """(1-based line, command) of each command a CLAUDE.md writes.
+
+    Commands are inline code spans of two or more words outside fences, and each line inside an
+    untagged, bash, sh, shell or console fence. A leading `$ ` and a trailing ` # comment` are dropped."""
+    try:
+        lines = (root / rel).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    found: List[Tuple[int, str]] = []
+    fence: Optional[str] = None
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fence = None if fence is not None else stripped[3:].strip().lower()
+            continue
+        if fence is None:
+            texts = BACKTICKED.findall(line)
+        elif fence in SHELL_FENCES:
+            texts = [stripped]
+        else:
+            continue
+        for text in texts:
+            text = TRAILING_COMMENT.sub("", text.strip())
+            if text.startswith("$ "):
+                text = text[2:].strip()
+            if len(text.split()) >= 2:
+                found.append((number, text))
+    return found
+
+
+def stale_command_lines(root: Path) -> List[str]:
+    """Package scripts and make targets that commands in CLAUDE.md name but the project lacks."""
+    items: List[str] = []
+    for rel in CLAUDE_MD_FILES:
+        for number, command in claude_md_commands(root, rel):
+            for segment in command_segments(command):
+                words = segment.split()
+                if not words or any(c in segment for c in GLOB_CHARS):
+                    continue
+                if any("/" in w or FILE_EXTENSION.search(w) for w in words[1:]):
+                    continue
+                reason = _stale_command(words, segment, root)
+                item = "%s:%d: %s" % (rel, number, reason)
+                if reason and item not in items:
+                    items.append(item)
+    return items
+
+
 # --- duplicates and length ---------------------------------------------------
 
 MIN_LINE = 20
@@ -495,7 +559,7 @@ def housekeeping(root: Path, today: date) -> Optional[str]:
     stale = [r.rel + ": " + why for r in rules for why in stale_rule(r, root, files)]
     sections: List[Tuple[str, List[str]]] = [
         ("Ended:", [r.rel + ": " + why for r in rules for why in [ended(r, root, today)] if why]),
-        ("Stale:", stale + stale_lines(root, rules, files)),
+        ("Stale:", stale + stale_lines(root, rules, files) + stale_command_lines(root)),
         ("Duplicates:", duplicates(root, rules)),
         ("Long:", long_claude_md(root)),
         ("Unused:", unused_rules(root, rules, today)),
