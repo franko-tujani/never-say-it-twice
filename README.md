@@ -13,7 +13,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin shows them just before a matching Bash command, once per session. |
 | Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. The rule is global, so the next session knows the command before it picks one. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
-| Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
+| Stop a rule being broken again | A rule with `breaks-if:` counts its breaks, and a correction from you counts one too. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
 ### Extensions
 
@@ -145,7 +145,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-201 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
+202 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
 
 ## More
 

@@ -17,7 +17,8 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
    `until`, a `breaks-if`), never ones it already carries:
    - **Same rule, broken again** (the person points out something a kept rule forbids): run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" broke <slug>`.
      At 2 or more, propose a block (see "Blocks"). Skip this when an nsit message already said "this broke
-     rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
+     rule <slug>": the hook has counted that break. Skip it too for a rule with `backed-by`: the
+     project's tooling reports that one. A `CLAUDE.md` line has no count; if it keeps being
      broken, offer to move it into a rule file.
    - **Changed:** replace that line or rule in place, never add a second one.
    - **Deleted:** deleting a rule deletes its check file or project entry on the same yes.
@@ -34,7 +35,8 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
    3a. **No check yet.** A new rule is the rule file only: no check file, no entry in the project's
    tooling, no `backed-by`. A check comes when the rule has been broken twice (see "Blocks"), or now if
    the person asks for one with the rule ("enforce it", "add a check", "block it"): then follow "Checks"
-   and name the check in the proposal.
+   and name the check in the proposal. For a rule a glob names (a freeze, a command to avoid), "block
+   it" needs no check: `breaks-if` and `block: true`, with "and block <what it stops>" in the proposal.
 4. **Propose in chat in one line and wait for a typed yes.** Don't lean on the edit permission prompt,
    which doesn't show in accept-edits or bypass mode. The line reads
    "Keep as a rule: '<text>' (for <paths, commands or everywhere>[, ends when <until>])? yes/no", e.g.:
@@ -180,7 +182,8 @@ a flaky run (step 1). Find out how the project does it (package.json scripts, Ma
 propose a rule that says how the task is done here: "Run the tests with `make unit`; `make test` is
 retired." The next session needs it before it picks a command, so make it global (`.claude/rules/`, no
 `paths`), and give it `commands` and `breaks-if: { run: [...] }` for the command that failed
-(`["make test*"]`), so a repeat is reminded and counted. The why comes from what you found, never from
+(`["make test*"]`), so a repeat gets the reminder. The glob must not match the command that works
+(`make test-unit` needs `["make test"]`, not `["make test*"]`). The why comes from what you found, never from
 pasted error output. Finish what the person asked first; the proposal is the last line of that reply.
 
 ## When an nsit message points at something
@@ -219,13 +222,14 @@ A rule about text in a file ("no `console.log` in the state code") has no glob t
 forbidden action, and no check yet. At 2 breaks its proposal names the check ("Checks" says where it
 lives), and one yes covers both:
 
-> Turn '<text>' into a block, checked by a new entry in `tools/agent/rules.ts`? yes/no
+> Back '<text>' with a check: a new entry in `tools/agent/rules.ts`? yes/no
 >
 > Turn '<text>' into a block, stopping edits to `src/lib/state/**` that add a line
 > `.claude/checks/no-console-log.py` flags: `return "console.log(" in lines[i]`? yes/no
 
-For the first, the project's tooling does the stopping: write the entry and `backed-by`, and leave
-`block` false. For the second, write the check file, name it in `breaks-if`, and set `block: true`.
+For the first, the project's tooling does the stopping, when it runs: write the entry and `backed-by`,
+leave `block` false, and say that removing the entry lifts it. For the second, write the check file,
+name it in `breaks-if`, and set `block: true`.
 
 If the rule has no such action ("explain the why in commit messages" can't be told apart from a good
 commit), say once that a block can't enforce it, and propose nothing. On yes, set `block: true` (a team rule's stays false, as above), add the

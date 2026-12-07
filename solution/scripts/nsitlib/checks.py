@@ -210,7 +210,10 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
         matcher = glob_to_regex(glob)
         if not any(matcher.match(f) for f in files or []):
             reasons.append('paths "%s" match no file' % glob)
-    for entry in rule.commands + rule.breaks_run:
+    # a command the rule forbids (breaks-if run) is allowed not to exist: "run make unit, not make test"
+    for entry in rule.commands:
+        if entry in rule.breaks_run:
+            continue
         for segment in command_segments(entry):
             reason = _stale_segment(segment, root)
             if reason:

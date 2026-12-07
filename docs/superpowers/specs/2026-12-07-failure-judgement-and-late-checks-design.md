@@ -97,3 +97,14 @@ Live `claude -p` runs, nsit only, on a throwaway copy of the smoke project and a
 5. "…and enforce it" with the remark → the proposal names the check.
 
 No secret prompts in these runs, and no skipped permissions outside a clone with no keychain use.
+
+## Changed during the build (2026-12-07)
+
+The live runs and the branch review changed four things. Each is Claude's call:
+
+- A rule learned from a wrong command is global (`.claude/rules/`, no `paths`) and keeps `commands` and
+  `breaks-if` for the failed command: the next session needs it before it picks a command.
+- The always-on line also names "says a kept rule was broken", so a correction is counted.
+- A new rule gets its own file unless it restates or contradicts an existing rule.
+- A second code change: a command a rule forbids (`breaks-if` `run`) is no longer listed as Stale when
+  it doesn't exist.
