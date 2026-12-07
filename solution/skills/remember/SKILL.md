@@ -148,7 +148,7 @@ Change nothing without a yes. On yes:
 
 - **Ended:** first read the rule's `Backed by:` line, if it has one, then delete the rule file. Say in
   one line that the check named there (`<file>`) should go too.
-- **Stale:** fix the path or command if you can tell what it became; otherwise remove the rule or line.
+- **Stale:** fix the path or command if you can tell what it became (a path that "moved to" a new location: point the line at it); otherwise remove the rule or line ("was deleted").
 - **Duplicates:** merge them into one, in place; keep the clearer wording and both reasons.
 - **Long:** move the parts of `CLAUDE.md` that only apply to some files into rule files with `paths`.
 - **Unused:** propose deleting the rule file (and the check on its `Backed by:` line, if any).
