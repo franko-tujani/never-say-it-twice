@@ -11,7 +11,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Remember what was agreed, and why | When you state a decision in passing, Claude proposes it as a rule in one line; on your typed yes it writes a rule file with `said-by`, `said-on` and a `Why:` line. If you give the same short approval twice in a session ("yes, open it"), Claude proposes keeping it as a rule. |
 | Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). Each session start lists rules that ended and lines or rules that point at files, scripts or make targets that no longer exist. |
 | Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin shows them just before a matching Bash command, once per session. |
-| Learn from what went wrong | Failed Bash commands are noted for the session. When a related command then works, or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. |
+| Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
 | Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
@@ -117,7 +117,7 @@ To lift it, set `block: false` in that rule file, or delete the file. Edits unde
   - a value after `--password`, `--token`, `--secret` or `--api-key`.
 
   The deny message names the kind of finding, never the value.
-- **Session state** holds only scrubbed command fingerprints (the first two words), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values (an inline ` # comment` is not part of the value), token patterns, secret assignments in any case, password flags, `-u user:password`, `-H` headers named like a key, token, auth, secret or cookie, `sshpass -p`, and `--body`/`--data`/`--value` in a command that mentions a secret, with a mask before anything is saved. Session files are pruned after 7 days.
+- **Session state** holds only scrubbed command fingerprints (the first two words; three after a runner word, as in `bun run test` or `python3 -m pytest`), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values (an inline ` # comment` is not part of the value), token patterns, secret assignments in any case, password flags, `-u user:password`, `-H` headers named like a key, token, auth, secret or cookie, `sshpass -p`, and `--body`/`--data`/`--value` in a command that mentions a secret, with a mask before anything is saved. Session files are pruned after 7 days.
 - **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. The guard doesn't catch a `-u user:password` argument or a credential header; only scrubbing masks those. `CLAUDE.md` files in subfolders aren't guarded.
 
 ## No network calls

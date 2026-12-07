@@ -35,6 +35,9 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual(fingerprint("cd web && npm install x"), "npm install")
         self.assertEqual(fingerprint("CI=1 npm test -- --watch"), "npm test")
         self.assertEqual(fingerprint("cd web"), "cd web")
+        self.assertEqual(fingerprint("bun run test -- money"), "bun run test")
+        self.assertEqual(fingerprint("python3 -m unittest discover"), "python3 -m unittest")
+        self.assertEqual(fingerprint("cargo run --release"), "cargo run")
         self.assertEqual(fingerprint(""), "")
 
 

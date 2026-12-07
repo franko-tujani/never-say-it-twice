@@ -87,8 +87,13 @@ def prune_sessions(data: Path, max_age_days: int = 7) -> None:
             continue
 
 
+# A second word that only says "run what follows": the third word names the command.
+RUNNER_WORDS = {"run", "exec", "x", "dlx", "-m"}
+
+
 def fingerprint(command: str) -> str:
-    """First two words of the first segment that is not a `cd`.
+    """First two words of the first segment that is not a `cd`, three after a runner word
+    (`bun run test`, `python3 -m pytest`), so each script of a runner is its own command.
 
     A command that is only `cd` falls back to its first segment.
     """
@@ -96,7 +101,22 @@ def fingerprint(command: str) -> str:
     if not segments:
         return ""
     chosen = next((s for s in segments if s.split()[:1] != ["cd"]), segments[0])
-    return " ".join(chosen.split()[:2])
+    words = chosen.split()
+    if len(words) > 2 and words[1] in RUNNER_WORDS and not words[2].startswith("-"):
+        return " ".join(words[:3])
+    return " ".join(words[:2])
+
+
+# a script or subcommand name, with an optional `:variant` (`test`, `build:signed`); not a flag, path or URL
+_TASK = re.compile(r"^([A-Za-z][\w.-]*)(?::[\w.:-]+)?$")
+
+
+def task_word(fp: str) -> str:
+    """What a fingerprint does: its last word without a `:variant` (`npm run test:unit` -> `test`).
+    Empty for a one-word fingerprint, or when the last word is a flag, a path, a URL or a runner word."""
+    words = fp.split()
+    match = _TASK.match(words[-1]) if len(words) > 1 else None
+    return match.group(1) if match and match.group(1) not in RUNNER_WORDS else ""
 
 
 class ProjectState:
