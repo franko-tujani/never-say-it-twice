@@ -1,11 +1,13 @@
 {
   "name": "never-say-it-twice",
-  "owner": { "name": "Your name" },
+  "owner": {
+    "name": "Franko"
+  },
   "plugins": [
     {
-      "name": "never-say-it-twice",
+      "name": "nsit",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "Gives Claude a project memory: scoped rules with who, when and why, that retire themselves and turn into blocks when broken."
     }
   ]
 }

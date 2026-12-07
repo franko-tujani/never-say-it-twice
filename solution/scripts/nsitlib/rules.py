@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+FENCE = "---"
+KEY_LINE = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*)$")
+ITEM_LINE = re.compile(r"^\s*-\s+(.*)$")
+
+
+class HeaderError(ValueError):
+    pass
+
+
+# --- parsing ---------------------------------------------------------------
+
+def _header_end(lines: List[str]) -> Optional[int]:
+    """Index of the closing fence line, or None when the text has no header."""
+    if not lines or lines[0].rstrip() != FENCE:
+        return None
+    for i in range(1, len(lines)):
+        if lines[i].rstrip() == FENCE:
+            return i
+    return None
+
+
+def _split_top(text: str) -> List[str]:
+    """Split on commas that are outside quotes and brackets."""
+    parts, depth, quote, start = [], 0, "", 0
+    for i, ch in enumerate(text):
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _strip_comment(text: str) -> str:
+    """Drop a trailing ' # comment': a # after whitespace, outside quotes."""
+    quote = ""
+    for i, ch in enumerate(text):
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or text[i - 1].isspace()):
+            return text[:i].rstrip()
+    return text
+
+
+def _scalar(text: str) -> Any:
+    text = text.strip()
+    if text[:1] in ("[", "{"):
+        raise HeaderError("nested value not supported: " + text)
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    if text in ("true", "false"):
+        return text == "true"
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    return text
+
+
+def _flow_list(text: str) -> List[Any]:
+    if not text.endswith("]"):
+        raise HeaderError("unclosed list: " + text)
+    return [_scalar(item) for item in _split_top(text[1:-1])]
+
+
+def _flow_map(text: str) -> Dict[str, Any]:
+    if not text.endswith("}"):
+        raise HeaderError("unclosed map: " + text)
+    result = {}
+    for entry in _split_top(text[1:-1]):
+        key, sep, value = entry.partition(":")
+        if not sep:
+            raise HeaderError("map entry without ':': " + entry)
+        value = value.strip()
+        result[key.strip()] = _flow_list(value) if value.startswith("[") else _scalar(value)
+    return result
+
+
+def _value(text: str) -> Any:
+    text = text.strip()
+    if text.startswith("["):
+        return _flow_list(text)
+    if text.startswith("{"):
+        return _flow_map(text)
+    return _scalar(text) if text else ""
+
+
+def parse_header(text: str) -> Tuple[dict, str]:
+    """Split a rule file into (header fields, body). No header gives ({}, text)."""
+    lines = text.splitlines(keepends=True)
+    end = _header_end(lines)
+    if end is None:
+        return {}, text
+    fields: Dict[str, Any] = {}
+    key, in_list = None, False
+    for line in lines[1:end]:
+        bare = line.strip()
+        if not bare or bare.startswith("#"):
+            continue
+        item = ITEM_LINE.match(line.rstrip("\r\n"))
+        if item and in_list:
+            fields[key].append(_scalar(_strip_comment(item.group(1))))
+            continue
+        match = KEY_LINE.match(line.rstrip("\r\n"))
+        if not match:
+            raise HeaderError("cannot read line: " + bare)
+        key = match.group(1)
+        try:
+            fields[key] = _value(_strip_comment(match.group(2)))
+        except HeaderError as exc:
+            raise HeaderError("%s (line: %s)" % (exc, bare))
+        in_list = fields[key] == ""
+        if in_list:  # "key:" with nothing after it starts a block list
+            fields[key] = []
+    return fields, "".join(lines[end + 1:])
+
+
+# --- rules -----------------------------------------------------------------
+
+@dataclass
+class Rule:
+    path: Path
+    rel: str
+    slug: str
+    fields: dict = field(default_factory=dict)
+    body: str = ""
+    body_line: int = 1  # line number in the file where the body starts
+
+    def _list(self, value: Any) -> List[str]:
+        return list(value) if isinstance(value, list) else []
+
+    @property
+    def paths(self) -> List[str]:
+        return self._list(self.fields.get("paths"))
+
+    @property
+    def commands(self) -> List[str]:
+        return self._list(self.fields.get("commands"))
+
+    def _breaks(self, kind: str) -> List[str]:
+        breaks = self.fields.get("breaks-if")
+        return self._list(breaks.get(kind)) if isinstance(breaks, dict) else []
+
+    @property
+    def breaks_run(self) -> List[str]:
+        return self._breaks("run")
+
+    @property
+    def breaks_edit(self) -> List[str]:
+        return self._breaks("edit")
+
+    @property
+    def until(self) -> Optional[dict]:
+        value = self.fields.get("until")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def broken(self) -> int:
+        value = self.fields.get("broken")
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    @property
+    def block(self) -> bool:
+        return self.fields.get("block") is True
+
+    @property
+    def text(self) -> str:
+        for line in self.body.splitlines():
+            if line.strip():
+                return line.strip()
+        return ""
+
+    @property
+    def why(self) -> str:
+        for line in self.body.splitlines():
+            if line.startswith("Why:"):
+                return line[len("Why:"):].strip()
+        return ""
+
+
+def load_rules(root: Path) -> Tuple[List[Rule], List[str]]:
+    """Rules from .claude/rules/**/*.md and .claude/learned/*.md, plus the rel of unreadable files."""
+    files = list((root / ".claude" / "rules").glob("**/*.md"))
+    files += (root / ".claude" / "learned").glob("*.md")
+    found, unreadable = [], []
+    for path in sorted(files):
+        rel = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+            fields, body = parse_header(text)
+        except (HeaderError, UnicodeDecodeError):
+            unreadable.append(rel)
+            continue
+        found.append(Rule(path, rel, path.stem, fields, body, text.count("\n") - body.count("\n") + 1))
+    found.sort(key=lambda r: r.rel)
+    return found, sorted(unreadable)
+
+
+def find_rule(root: Path, slug: str) -> Optional[Rule]:
+    for rule in load_rules(root)[0]:
+        if rule.slug == slug:
+            return rule
+    return None
+
+
+# --- rewriting -------------------------------------------------------------
+
+def _format(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(json.dumps(v) for v in value) + "]"
+    text = str(value)
+    if re.search(r"[:#\[{]", text) or text != text.strip() or not text:
+        return json.dumps(text)
+    return text
+
+
+def set_fields(rule: Rule, **updates: Any) -> None:
+    """Rewrite only the given keys' header lines; everything else stays byte for byte."""
+    lines = rule.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    end = _header_end(lines)
+    if end is None:
+        lines.insert(0, FENCE + "\n")
+        lines.insert(1, FENCE + "\n")
+        end = 1
+    for name, value in updates.items():
+        key = name.replace("_", "-")
+        new = "%s: %s\n" % (key, _format(value))
+        at = next((i for i in range(1, end) if KEY_LINE.match(lines[i]) and lines[i].split(":")[0] == key), None)
+        if at is None:
+            lines.insert(end, new)
+            end += 1
+            continue
+        last = at + 1
+        while last < end and ITEM_LINE.match(lines[last]):  # a block list owns its item lines
+            last += 1
+        lines[at:last] = [new]
+        end -= last - at - 1
+    rule.path.write_text("".join(lines), encoding="utf-8")
+    rule.fields.update({k.replace("_", "-"): v for k, v in updates.items()})
+
+
+def bump_broken(rule: Rule) -> int:
+    count = rule.broken + 1
+    set_fields(rule, broken=count)
+    return count

@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, List, Set
+
+from .match import command_segments
+
+
+def _read_json(path: Path) -> dict:
+    """Return the JSON object in `path`, or {} when it is missing or corrupt."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """Write via a temp file in the same folder, then replace, so readers never see half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _safe_session_id(session_id) -> str:
+    if not isinstance(session_id, str):
+        return "unknown"
+    return re.sub(r"[^A-Za-z0-9_-]", "", session_id) or "unknown"
+
+
+class SessionState:
+    """Per-session memory: reminders already shown and failed commands."""
+
+    def __init__(self, path: Path, shown: Set[str], failures: List[dict]):
+        self.path = path
+        self.shown = shown
+        self.failures = failures
+
+    @classmethod
+    def load(cls, data: Path, session_id: str) -> "SessionState":
+        path = data / "sessions" / (_safe_session_id(session_id) + ".json")
+        raw = _read_json(path)
+        shown = raw.get("shown")
+        failures = raw.get("failures")
+        return cls(
+            path,
+            set(shown) if isinstance(shown, list) else set(),
+            failures if isinstance(failures, list) else [],
+        )
+
+    def save(self) -> None:
+        _write_json_atomic(self.path, {"shown": sorted(self.shown), "failures": self.failures})
+
+
+def prune_sessions(data: Path, max_age_days: int = 7) -> None:
+    """Delete session files not modified for `max_age_days`."""
+    cutoff = time.time() - max_age_days * 24 * 60 * 60
+    try:
+        files = list((data / "sessions").glob("*.json"))
+    except OSError:
+        return
+    for path in files:
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            continue
+
+
+def fingerprint(command: str) -> str:
+    """First two words of the first segment that is not a `cd`.
+
+    A command that is only `cd` falls back to its first segment.
+    """
+    segments = command_segments(command)
+    if not segments:
+        return ""
+    chosen = next((s for s in segments if s.split()[:1] != ["cd"]), segments[0])
+    return " ".join(chosen.split()[:2])
+
+
+class ProjectState:
+    """Per-project counters, used only by the extensions."""
+
+    def __init__(self, path: Path, counts: Dict[str, dict]):
+        self.path = path
+        self.counts = counts
+
+    @classmethod
+    def load(cls, data: Path, root: Path) -> "ProjectState":
+        key = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
+        path = data / "projects" / (key + ".json")
+        counts = _read_json(path).get("counts")
+        return cls(path, counts if isinstance(counts, dict) else {})
+
+    def save(self) -> None:
+        _write_json_atomic(self.path, {"counts": self.counts})
