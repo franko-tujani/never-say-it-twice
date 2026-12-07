@@ -5,7 +5,7 @@ import unittest
 
 from tests.support import make_project, run_cli, temp_dir
 
-HEADER = "| Rule | Where | Scope | Ends | Broken | Blocked | Flags |"
+HEADER = "| Rule | Where | Scope | Ends | Broken | Blocked | Check | Flags |"
 
 
 class ListCliTest(unittest.TestCase):
@@ -35,7 +35,7 @@ class ListCliTest(unittest.TestCase):
         rows = self.rows(out)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0], "| Leave the checkout page alone. | .claude/rules/checkout-freeze.md"
-                                  " | src/checkout/** | merged: redesign | 0 | no |  |")
+                                  " | src/checkout/** | merged: redesign | 0 | no | — |  |")
         self.assertIn("| 2 |", rows[1])
         self.assertIn(".claude/learned/", rows[1])
         self.assertIn("| npm test \\| tee log | — | 2 | yes |", rows[1])
@@ -52,9 +52,9 @@ class ListCliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         rows = self.rows(out)
         self.assertEqual(rows[0], "| Explain the why in commit messages. | .claude/rules/global.md"
-                                  " | everywhere | — | 0 | no |  |")
+                                  " | everywhere | — | 0 | no | — |  |")
         self.assertEqual(rows[1], "| Old rule. | .claude/rules/old.md | lib/** · make x"
-                                  " | date: 2020-01-01 | 0 | no | ended, stale |")
+                                  " | date: 2020-01-01 | 0 | no | — | ended, stale |")
         self.assertEqual(out.splitlines()[-1], "Unreadable: .claude/rules/broken-header.md")
 
     def test_long_scope_and_heading_are_shortened(self):
@@ -77,3 +77,18 @@ class ListCliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListCheckColumnTest(unittest.TestCase):
+    def test_check_column(self):
+        data = temp_dir(self)
+        project = make_project(self, {
+            ".claude/rules/a-team.md": "---\nbacked-by: \"eslint.config.js\"\n---\nNo any.\n",
+            ".claude/rules/b-agent.md": "---\nbreaks-if: { check: x.py }\n---\nNo foo.\n",
+        })
+        code, out, err = run_cli(["list"], project, data)
+        self.assertEqual((code, err), (0, ""))
+        lines = [l for l in out.splitlines() if l.startswith("|")]
+        self.assertEqual(lines[0], HEADER)
+        self.assertTrue(lines[2].endswith("| eslint.config.js |  |"), lines[2])
+        self.assertTrue(lines[3].endswith("| .claude/checks/x.py |  |"), lines[3])

@@ -182,6 +182,12 @@ class Rule:
         return name if name.endswith(".py") else None
 
     @property
+    def backed_by(self) -> Optional[str]:
+        """The project file that checks this rule (`backed-by:`), or None."""
+        value = self.fields.get("backed-by")
+        return value if isinstance(value, str) and value else None
+
+    @property
     def until(self) -> Optional[dict]:
         value = self.fields.get("until")
         return value if isinstance(value, dict) else None

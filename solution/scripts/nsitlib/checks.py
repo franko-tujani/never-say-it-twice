@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .hookio import data_dir
 from .match import command_segments, glob_to_regex
-from .checkfiles import check_problems
+from .checkfiles import CHECKS_DIR, check_problems
 from .rules import Rule, _header_end, load_rules
 from .state import ProjectState, session_number
 
@@ -525,6 +525,18 @@ def long_claude_md(root: Path) -> List[str]:
     return items
 
 
+def check_label(rule: Rule) -> str:
+    """The file that checks the rule: its `backed-by`, else its agent check under .claude/checks/, else ''."""
+    if rule.backed_by:
+        return rule.backed_by
+    return CHECKS_DIR + "/" + rule.breaks_check if rule.breaks_check else ""
+
+
+def _backed(rule: Rule) -> str:
+    label = check_label(rule)
+    return "; backed by " + label if label else ""
+
+
 UNUSED_SESSIONS = 20
 UNUSED_DAYS = 14
 
@@ -549,7 +561,7 @@ def unused_rules(root: Path, rules: List[Rule], today: date) -> List[str]:
         hit = (project.counts.get("hit:" + rule.slug) or {}).get("session")
         recent = isinstance(hit, int) and n - hit < UNUSED_SESSIONS
         if not recent and (today - said).days >= UNUSED_DAYS:
-            items.append("%s: no use in the last %d sessions" % (rule.rel, UNUSED_SESSIONS))
+            items.append("%s: no use in the last %d sessions%s" % (rule.rel, UNUSED_SESSIONS, _backed(rule)))
     return items
 
 
@@ -559,7 +571,7 @@ def housekeeping(root: Path, today: date) -> Optional[str]:
     files = project_files(root) if any(r.paths for r in rules) else None
     stale = [r.rel + ": " + why for r in rules for why in stale_rule(r, root, files)]
     sections: List[Tuple[str, List[str]]] = [
-        ("Ended:", [r.rel + ": " + why for r in rules for why in [ended(r, root, today)] if why]),
+        ("Ended:", [r.rel + ": " + why + _backed(r) for r in rules for why in [ended(r, root, today)] if why]),
         ("Stale:", stale + stale_lines(root, rules, files) + stale_command_lines(root)),
         ("Duplicates:", duplicates(root, rules)),
         ("Long:", long_claude_md(root)),

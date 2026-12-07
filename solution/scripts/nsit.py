@@ -78,8 +78,8 @@ def cli_list(args: List[str]) -> int:
     else:
         files = checks.project_files(root) if any(r.paths for r in found) else None
         today = checks.today()
-        print("| Rule | Where | Scope | Ends | Broken | Blocked | Flags |")
-        print("|---|---|---|---|---|---|---|")
+        print("| Rule | Where | Scope | Ends | Broken | Blocked | Check | Flags |")
+        print("|---|---|---|---|---|---|---|---|")
         # .claude/rules/ first, then .claude/learned/, the order the files are described in
         for rule in sorted(found, key=lambda r: (r.rel.startswith(".claude/learned/"), r.rel)):
             flags = []
@@ -88,7 +88,7 @@ def cli_list(args: List[str]) -> int:
             if checks.stale_rule(rule, root, files):
                 flags.append("stale")
             cells = [_shorten(re.sub(r"^#+\s+", "", rule.text), 80), rule.rel, _scope(rule), _ends(rule), str(rule.broken),
-                     "yes" if rule.block else "no", ", ".join(flags)]
+                     "yes" if rule.block else "no", checks.check_label(rule) or "—", ", ".join(flags)]
             print("| " + " | ".join(_cell(c) for c in cells) + " |")
     if unreadable:
         print("\nUnreadable: " + ", ".join(unreadable))

@@ -35,6 +35,15 @@ class SessionStartEndedTest(unittest.TestCase):
         self.assertIn(".claude/rules/old.md", text)
         self.assertTrue(text.endswith(INTRO))
 
+    def test_ended_rule_names_its_check(self):
+        p = make_project(self, {
+            ".claude/rules/team.md": "---\nuntil: { date: 2026-12-05 }\nbacked-by: \"eslint.config.js\"\n---\nKeep it.\n",
+            ".claude/rules/agent.md": "---\nuntil: { date: 2026-12-05 }\nbreaks-if: { check: x.py }\n---\nKeep it.\n",
+        })
+        text = start(self, p, "2026-12-06")
+        self.assertRegex(text, r"team\.md: [^\n]*; backed by eslint\.config\.js\n")
+        self.assertRegex(text, r"agent\.md: [^\n]*; backed by \.claude/checks/x\.py\n")
+
     def test_merged_branch_ended(self):
         p = make_project(self, {".claude/rules/r.md": rule("{ merged: redesign }")})
         git(p, "switch", "-c", "redesign")
