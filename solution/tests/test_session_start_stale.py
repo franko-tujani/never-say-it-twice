@@ -204,6 +204,12 @@ class SessionStartStaleTest(unittest.TestCase):
         p = self.deleted_project("Config lives in `old.config.js`.\n", "old.config.js")
         self.assertIn("already says the path is gone, it is still true", start(self, p))
 
+    def test_gone_word_after_several_code_spans_still_hides_the_line(self):
+        line = ("- `adapter-static` needs pre-rendering (`src/routes/+layout.ts` sets `prerender = true`, "
+                "`ssr = false`). SvelteKit 3 has no `svelte.config.js` and refuses to start if one exists.\n")
+        p = self.deleted_project(line, "svelte.config.js")
+        self.assertNotIn("Stale:", start(self, p))
+
 
 if __name__ == "__main__":
     unittest.main()

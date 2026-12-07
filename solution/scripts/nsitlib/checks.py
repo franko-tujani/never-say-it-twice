@@ -215,13 +215,15 @@ GONE_REACH = 40
 def _says_gone(line: str, token: str) -> bool:
     """Does the line itself say the path is gone? Looks for such a word within 40 characters of the token.
 
-    Words inside other backticks are names, not prose: `gone.py` says nothing."""
+    Code spans are blanked out first, on the whole line and keeping positions: words inside
+    backticks are names, not prose (`gone.py` says nothing)."""
     at = line.find("`" + token + "`")
     if at < 0:
         return False
-    before = line[max(0, at - GONE_REACH):at]
-    after = line[at + len(token) + 2:at + len(token) + 2 + GONE_REACH]
-    return any(GONE_WORDS.search(re.sub(r"`[^`]*`?", " ", side)) for side in (before, after))
+    end = at + len(token) + 2
+    masked = re.sub(r"`[^`]*`", lambda m: " " * len(m.group()), line)
+    return bool(GONE_WORDS.search(masked[max(0, at - GONE_REACH):at])
+                or GONE_WORDS.search(masked[end:end + GONE_REACH]))
 
 
 def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, int, str, str]]:
