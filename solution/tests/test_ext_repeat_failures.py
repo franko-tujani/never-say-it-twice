@@ -45,6 +45,23 @@ class RepeatFailuresTest(unittest.TestCase):
             code, out, err = support.run_hook("PostToolUse", payload, project, self.data)
             self.assertEqual((code, out), (0, None), err)
 
+    def test_another_script_passing_does_not_clear_the_count(self):
+        project = support.make_project(self, {"CLAUDE.md": "# Project\n"})
+        texts = []
+        for session in ("s1", "s2", "s3"):
+            texts.append(self.failure(project, session, "bun run test"))
+            payload = {"session_id": session, "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "bun run check"}, "cwd": str(project)}
+            code, _, err = support.run_hook("PostToolUse", payload, project, self.data)
+            self.assertEqual(code, 0, err)
+        self.assertIn("`bun run test` has failed in 3 sessions", texts[-1])
+
+    def test_runner_script_rule_adds_nothing(self):
+        rule = '---\ncommands: ["bun run test*"]\n---\nRun the suite with the dev shell on.\n'
+        project = support.make_project(self, {"CLAUDE.md": "# Project\n", ".claude/learned/tests.md": rule})
+        for session in ("s1", "s2", "s3"):
+            self.assertNotIn("sessions", self.failure(project, session, "bun run test"))
+
     def test_matching_rule_adds_nothing(self):
         project = support.make_project(self, {"CLAUDE.md": "# Project\n", ".claude/learned/deploy.md": RULE})
         for session in ("s1", "s2", "s3"):

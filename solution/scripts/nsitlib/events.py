@@ -6,11 +6,11 @@ from typing import Callable, Dict, List, Optional
 
 from .checks import housekeeping, today
 from .hookio import context, data_dir, deny, log_error
-from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches, rel_to_root
+from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
 from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
-                    safe_session_id)
+                    safe_session_id, task_word)
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -179,13 +179,6 @@ def _bash_command(payload: dict) -> Optional[str]:
     return command
 
 
-def _last_token(command: str) -> str:
-    """Last word of the last segment that is not a `cd`."""
-    real = [s for s in command_segments(command) if s.split()[:1] != ["cd"]]
-    words = real[-1].split() if real else []
-    return words[-1] if words else ""
-
-
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
@@ -202,7 +195,7 @@ def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
     state = SessionState.load(data_dir(), payload.get("session_id"))
     entry = next((f for f in state.failures if f.get("fp") == fp and not f.get("resolved")), None)
     if entry is None:
-        state.failures.append({"fp": fp, "cmd": safe[:200], "last": _last_token(safe),
+        state.failures.append({"fp": fp, "cmd": safe[:200],
                                "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
     else:
         entry["count"] = entry.get("count", 1) + 1
@@ -262,7 +255,7 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
         return None
     safe = scrub(command, root)
     fp = fingerprint(safe)
-    last = _last_token(safe)
+    task = task_word(fp)
     state = SessionState.load(data_dir(), payload.get("session_id"))
     changed = False
     for failure in state.failures:
@@ -274,8 +267,8 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
             changed = True
             _forget_failures(root, fp)
             continue
-        related = failed_fp.split()[:1] == fp.split()[:1] or (last and failure.get("last") == last)
-        if not related:
+        # the same job done another way (`npm test` -> `bun run test`), not just the same program
+        if not task or task_word(failed_fp) != task:
             continue
         failure["resolved"] = True
         state.save()
