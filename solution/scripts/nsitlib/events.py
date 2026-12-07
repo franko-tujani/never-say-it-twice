@@ -295,11 +295,51 @@ NUDGE = ("nsit: this message may state a decision, correction or reason. "
          "If it does, follow the remember skill.")
 
 
+ACTION_WORDS = {"open", "merge", "push", "commit", "deploy", "release", "publish", "ship", "run", "apply",
+                "create", "delete", "install", "update"}
+# affirmations and filler; "from" and "on" let "from now on, merge it" count as "merge"
+FILLER_WORDS = {"yes", "yep", "yeah", "ok", "okay", "sure", "go", "ahead", "please", "just", "it", "them",
+                "that", "this", "and", "now", "do", "from", "on"}
+MAX_APPROVAL_WORDS = 8
+APPROVALS_FOR_NUDGE = 2
+
+
+def approval_key(prompt: str) -> Optional[str]:
+    """The action a short approval is for ("yes, open it" -> "open"), or None when it is not one."""
+    words = re.sub(r"[^\w\s]", "", prompt.lower()).split()
+    if len(words) > MAX_APPROVAL_WORDS or not ACTION_WORDS.intersection(words):
+        return None
+    return " ".join(w for w in words if w not in FILLER_WORDS) or None
+
+
+def _repeated_approval(prompt: str, session_id: object) -> Optional[str]:
+    """Count this approval in the session; a nudge the second time, once per action."""
+    key = approval_key(prompt)
+    if key is None:
+        return None
+    state = SessionState.load(data_dir(), session_id)
+    state.approvals[key] = state.approvals.get(key, 0) + 1
+    note = None
+    if state.approvals[key] >= APPROVALS_FOR_NUDGE and "approve:" + key not in state.shown:
+        state.shown.add("approve:" + key)
+        note = ('nsit: the person has now approved "%s" twice this session. If it is the same kind of action '
+                'each time, propose keeping it as a rule so they don\'t have to say it again (remember skill).'
+                % key)
+    state.save()
+    return note
+
+
 def _user_prompt_submit(payload: dict, root: Path) -> Optional[dict]:
     prompt = payload.get("prompt")
-    if isinstance(prompt, str) and DECISION_WORDS.search(prompt):
-        return context("UserPromptSubmit", NUDGE)
-    return None
+    if not isinstance(prompt, str):
+        return None
+    contexts: List[str] = []
+    if DECISION_WORDS.search(prompt):
+        contexts.append(NUDGE)
+    approval = _repeated_approval(prompt, payload.get("session_id"))
+    if approval:
+        contexts.append(approval)
+    return _output("UserPromptSubmit", contexts, None)
 
 
 def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
