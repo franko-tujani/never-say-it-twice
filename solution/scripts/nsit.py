@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import sys
 import traceback
 from typing import Callable, Dict, List
@@ -40,8 +41,26 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _paths(paths: List[str], limit: int = 60) -> str:
+    """Whole entries up to the limit, then ", +N more"; a first entry over the limit is cut first."""
+    shown = ""
+    for count, path in enumerate(paths):
+        joined = shown + ", " + path if shown else path
+        if len(joined) > limit:
+            if not shown:
+                path = _shorten(path, limit)
+                return "%s, +%d more" % (path, len(paths) - 1) if len(paths) > 1 else path
+            return "%s, +%d more" % (shown, len(paths) - count)
+        shown = joined
+    return shown
+
+
 def _scope(rule) -> str:
-    parts = [", ".join(rule.paths), ", ".join(rule.commands)]
+    parts = [_paths(rule.paths), _paths(rule.commands)]
     return " · ".join(p for p in parts if p) or "everywhere"
 
 
@@ -68,7 +87,7 @@ def cli_list(args: List[str]) -> int:
                 flags.append("ended")
             if checks.stale_rule(rule, root, files):
                 flags.append("stale")
-            cells = [rule.text, rule.rel, _scope(rule), _ends(rule), str(rule.broken),
+            cells = [_shorten(re.sub(r"^#+\s+", "", rule.text), 80), rule.rel, _scope(rule), _ends(rule), str(rule.broken),
                      "yes" if rule.block else "no", ", ".join(flags)]
             print("| " + " | ".join(_cell(c) for c in cells) + " |")
     if unreadable:

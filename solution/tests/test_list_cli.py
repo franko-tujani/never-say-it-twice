@@ -57,6 +57,18 @@ class ListCliTest(unittest.TestCase):
                                   " | date: 2020-01-01 | 0 | no | ended, stale |")
         self.assertEqual(out.splitlines()[-1], "Unreadable: .claude/rules/broken-header.md")
 
+    def test_long_scope_and_heading_are_shortened(self):
+        paths = "".join('  - "src/feature-%d/**"\n' % i for i in range(10))
+        project = make_project(self, {
+            ".claude/rules/wide.md": "---\npaths:\n" + paths + "---\n# Appearance and themes\nKeep it.\n"})
+        code, out, _ = run_cli(["list"], project, self.data)
+        cells = [c.strip() for c in self.rows(out)[0].split(" | ")]
+        self.assertTrue(cells[0].startswith("| Appearance"), cells[0])
+        scope = cells[2]
+        self.assertIn("+", scope)
+        self.assertIn("more", scope)
+        self.assertLessEqual(len(scope), 70)
+
     def test_no_rules(self):
         project = make_project(self, {}, git=False)
         code, out, _ = run_cli(["list"], project, self.data)

@@ -147,7 +147,7 @@ class SessionStartStaleTest(unittest.TestCase):
     def test_prose_tokens_not_reported(self):
         p = make_project(self, {"src/a.py": "x", "src/b.py": "x", "src/old/c.py": "x", "CLAUDE.md": (
             "Send `application/json`, use `and/or`, call `/api/users`, see `os.path`.\n"
-            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` is gone.\n")})
+            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` is stale.\n")})
         git(p, "rm", "-q", "src/b.py")
         git(p, "commit", "-qm", "drop")
         text = start(self, p)
@@ -175,6 +175,49 @@ class SessionStartStaleTest(unittest.TestCase):
         for present in ("lib.rs", "services/x.rs", "`services/`", "`.rs`"):
             self.assertNotIn(present, text)
         self.assertIn("CLAUDE.md:2: `services/y.rs` was deleted", text)
+
+    def deleted_project(self, claude_md: str, *names: str):
+        p = make_project(self, {name: "x" for name in names} | {"CLAUDE.md": claude_md})
+        for name in names:
+            git(p, "rm", "-q", name)
+        git(p, "commit", "-qm", "drop")
+        return p
+
+    def test_line_that_already_says_the_file_is_gone_is_not_reported(self):
+        p = self.deleted_project("SvelteKit 3 has no `old.config.js`.\n", "old.config.js")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_plain_line_naming_a_deleted_file_is_still_reported(self):
+        p = self.deleted_project("Config lives in `old.config.js`.\n", "old.config.js")
+        self.assertIn("CLAUDE.md:1: `old.config.js` was deleted", start(self, p))
+
+    def test_moved_wording_hides_the_line(self):
+        p = self.deleted_project("The helpers moved from `src/a.py`.\n", "src/a.py")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_no_far_from_the_path_does_not_hide_it(self):
+        line = "There is no doubt about it, and this long sentence goes on and on before it says see `old.config.js`.\n"
+        p = self.deleted_project(line, "old.config.js")
+        self.assertIn("`old.config.js` was deleted", start(self, p))
+
+    def test_stale_section_says_a_gone_line_is_still_true(self):
+        p = self.deleted_project("Config lives in `old.config.js`.\n", "old.config.js")
+        self.assertIn("already says the path is gone, it is still true", start(self, p))
+
+    def test_gone_word_after_several_code_spans_still_hides_the_line(self):
+        line = ("- `adapter-static` needs pre-rendering (`src/routes/+layout.ts` sets `prerender = true`, "
+                "`ssr = false`). SvelteKit 3 has no `svelte.config.js` and refuses to start if one exists.\n")
+        p = self.deleted_project(line, "svelte.config.js")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_weak_words_hide_only_right_before_the_token(self):
+        for line, hidden in (("Do not edit `src/x.py`.", False), ("Use `src/x.py` for A, no exceptions.", False),
+                             ("See `src/x.py`. Not relevant elsewhere.", False), ("It has no `src/x.py`.", True),
+                             ("`src/x.py` was removed in the refactor.", True),
+                             ("Use `src/x.py` or `src/x.py`, no `src/x.py` now.", False)):
+            with self.subTest(line=line):
+                text = start(self, self.deleted_project(line + "\n", "src/x.py"))
+                self.assertEqual("Stale:" not in text, hidden)
 
 
 if __name__ == "__main__":

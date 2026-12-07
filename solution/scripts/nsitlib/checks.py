@@ -16,7 +16,8 @@ from .rules import Rule, _header_end, load_rules
 from .state import ProjectState, session_number
 
 NOTE_INTRO = ("nsit housekeeping. Bring these to the person as one proposal early in this session; "
-              "change nothing without a yes:")
+              "change nothing without a yes. If a listed line already says the path is gone, "
+              "it is still true, so leave it out of the proposal:")
 
 
 def _git(root: Path, *args: str) -> Optional[subprocess.CompletedProcess]:
@@ -206,6 +207,33 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     return reasons
 
 
+# Words that say a path is gone. A weak word counts only right before the token ("has no `x`");
+# a strong one counts anywhere in the token's own clause.
+WEAK_BEFORE = re.compile(r"\b(?:no longer|no|not|without|instead of)\s*$", re.IGNORECASE)
+STRONG = re.compile(r"\b(?:removed|deleted|gone|dropped|replaced|moved|renamed|no longer exists)\b",
+                    re.IGNORECASE)
+CLAUSE_END = ".;:!?\u2014()"
+
+
+def _says_gone(line: str, token: str) -> bool:
+    """Does the line say the path is gone every time it names it?
+
+    Only the token's own clause counts, so text up to the nearest . ; : ! ? \u2014 ( ) on each side.
+    Code spans are blanked out first, keeping positions: words inside backticks are names
+    (`gone.py` says nothing)."""
+    masked = re.sub(r"`[^`]*`", lambda m: " " * len(m.group()), line)
+    found = [m.span() for m in re.finditer(re.escape("`" + token + "`"), line)]
+    return bool(found) and all(_clause_says_gone(masked, start, end) for start, end in found)
+
+
+def _clause_says_gone(masked: str, start: int, end: int) -> bool:
+    clause_start = max(masked.rfind(c, 0, start) for c in CLAUSE_END) + 1
+    ends = [i for i in (masked.find(c, end) for c in CLAUSE_END) if i >= 0]
+    before = masked[clause_start:start]
+    after = masked[end:min(ends) if ends else len(masked)]
+    return bool(WEAK_BEFORE.search(before) or STRONG.search(before) or STRONG.search(after))
+
+
 def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, int, str, str]]:
     """(file, line, token, claimed path) of each backticked path that is neither at the root nor next to the file."""
     try:
@@ -223,7 +251,9 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[T
         elif not in_fence:
             for token in BACKTICKED.findall(lines[number]):
                 claimed = _claimed_file(token, root)
-                if claimed and not (root / claimed).exists() and not (path.parent / claimed).exists():
+                if not claimed or (root / claimed).exists() or (path.parent / claimed).exists():
+                    continue
+                if not _says_gone(lines[number], token):
                     items.append((rel, number + 1, token, claimed))
     return items
 

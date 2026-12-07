@@ -13,7 +13,8 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
 1. **Decide whether it's worth keeping.** Keep things that will matter in a later session. Skip one-off
    instructions for the current task. If it isn't worth keeping, say nothing about the skill or the nudge.
 2. **Read the existing `CLAUDE.md`, `.claude/rules/` and `.claude/learned/`.** If a line or rule already
-   covers it:
+   covers it. Open the rule file itself and suggest only changes to fields it doesn't already have (an
+   `until`, a `breaks-if`), never ones it already carries:
    - **Same rule, broken again:** run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/nsit.py" broke <slug>`.
      At 2 or more, propose a block (see "Blocks"). Skip this when an nsit message already said "this broke
      rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
@@ -107,7 +108,8 @@ rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
   with "Run `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted
   error output.
 - **"this broke rule <slug>"**: undo the change unless the person asked for it. The count is already
-  updated. If they did ask for it, the rule may be out of date: ask once whether it still holds (step 2).
+  updated. If they did ask for it, the rule may be out of date: read the rule file, then ask once
+  whether it still holds (step 2).
 - **"Propose to the person turning this rule into a block"**: see "Blocks".
 - **"this breaks a project rule"** (a denied action): the rule is blocked. Don't route around it with
   another tool, for example writing the file through Bash. Tell the person, with the way to lift it.
