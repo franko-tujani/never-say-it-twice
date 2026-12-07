@@ -108,10 +108,13 @@ rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
   with "Run `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted
   error output.
 - **"the person has now approved "X" twice this session"**: if it was the same kind of action both
-  times, propose one rule for the standing approval, scoped to the action, for example
-  `commands: ["gh pr merge*", "gh pr create*"]` for opening and merging PRs, or global when no command
-  fits. The rule says the approval, for example "Open and merge PRs without asking first; the merge
-  still goes through the permission prompt." Never remove a safety step the person didn't name.
+  times, propose one rule for the standing approval. Make it global (`.claude/rules/`, no `paths`, no
+  `commands`): it decides whether to ask before acting, so it must be in context before any command
+  runs, and a `commands` reminder would come too late. The rule spares the person that approval and
+  names the actions it covers, for example "Open and merge PRs without asking first; the merge still
+  goes through the permission prompt." If the person themselves asked to review each time ("suggest
+  it, don't run it yet"), ask which they want instead of guessing. Never remove a safety step the
+  person didn't name.
 - **"this broke rule <slug>"**: undo the change unless the person asked for it. The count is already
   updated. If they did ask for it, the rule may be out of date: read the rule file, then ask once
   whether it still holds (step 2).
