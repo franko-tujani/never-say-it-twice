@@ -11,7 +11,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Remember what was agreed, and why | When you state a decision in passing, Claude proposes it as a rule in one line; on your typed yes it writes a rule file with `said-by`, `said-on` and a `Why:` line. If you send the same short reply (2 to 6 words) twice in a session ("yes, open it"), Claude decides whether it was an approval and proposes keeping it as a rule. |
 | Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). Each session start lists rules that ended and lines or rules that point at files, scripts or make targets that no longer exist. |
 | Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin shows them just before a matching Bash command, once per session. |
-| Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. |
+| Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. The rule is global, so the next session knows the command before it picks one. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
 | Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
@@ -76,7 +76,7 @@ Leave the checkout page alone until the redesign branch is merged.
 Why: the redesign rewrites it; edits now mean merge conflicts.
 ```
 
-- **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/`; neither → `.claude/rules/` with no `paths`, loaded in every session.
+- **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/` (a how-to rule from a failed command is global instead); neither → `.claude/rules/` with no `paths`, loaded in every session.
 - `paths` is the only field Claude Code reads; the rest are the plugin's own. `paths` is written as a block list, the form Claude Code documents for rule files.
 - `commands`: globs on Bash commands. Before a matching command the rule's text and why are added to Claude's context, once per session. Moments are written as commands ("before committing" → `git commit*`). Compound and env-prefixed commands (`cd web && npm test`, `CI=1 npm test`) match on the inner command.
 - `breaks-if`: `{ run: [globs], edit: [globs], check: "<slug>.py" }`. Optional; some rules can't be checked by a script. `check` names a file in `.claude/checks/` and needs `edit`. `backed-by` is the project file that holds a team rule's check.

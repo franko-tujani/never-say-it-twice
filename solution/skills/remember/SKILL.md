@@ -70,7 +70,8 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
 
 - Both folders use this same format. Which folder a rule goes in depends on its scope:
   - has `paths` → `.claude/rules/`
-  - no `paths`, but `commands` → `.claude/learned/`
+  - no `paths`, but `commands` → `.claude/learned/` (except a how-to rule from a failed command, which
+    is global: see "When a command was the wrong one for this project")
   - neither → `.claude/rules/` with no `paths`, so it loads in every session. That's right for a rule
     that really is global.
 - `paths` is the only field Claude Code reads. Every other field is the plugin's own, and Claude Code
@@ -174,10 +175,11 @@ the hooks, so don't wait for one.
 
 Only when the failure was the wrong command or tool for this project, not a real test failure, a typo or
 a flaky run (step 1). Find out how the project does it (package.json scripts, Makefile, README), then
-propose a rule scoped to the command that failed, for example `commands: ["npm test*"]` and
-`breaks-if: { run: ["npm test*"] }` with "Run `npm run test:unit`, not `npm test`." The why comes from
-what you found, never from pasted error output. Finish what the person asked first; the proposal is the
-last line of that reply.
+propose a rule that says how the task is done here: "Run the tests with `make unit`; `make test` is
+retired." The next session needs it before it picks a command, so make it global (`.claude/rules/`, no
+`paths`), and give it `commands` and `breaks-if: { run: [...] }` for the command that failed
+(`["make test*"]`), so a repeat is reminded and counted. The why comes from what you found, never from
+pasted error output. Finish what the person asked first; the proposal is the last line of that reply.
 
 ## When an nsit message points at something
 
