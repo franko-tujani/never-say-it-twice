@@ -299,7 +299,10 @@ ACTION_WORDS = {"open", "merge", "push", "commit", "deploy", "release", "publish
                 "create", "delete", "install", "update"}
 AFFIRMATIONS = {"yes", "yep", "yeah", "ok", "okay", "sure", "please"}
 FILLER_WORDS = AFFIRMATIONS | {"go", "ahead", "just", "it", "them", "that", "this", "and", "now", "do"}
-REFUSAL_WORDS = {"no", "not", "dont", "never", "stop", "wait", "cancel"}
+# contractions appear without their apostrophe, which the normalising strips
+REFUSAL_WORDS = {"no", "not", "never", "stop", "wait", "cancel", "nope", "nah", "cannot",
+                 "wont", "cant", "dont", "doesnt", "didnt", "isnt", "wasnt", "arent",
+                 "shouldnt", "wouldnt", "couldnt", "havent", "hasnt"}
 MAX_APPROVAL_WORDS = 8
 APPROVALS_FOR_NUDGE = 2
 

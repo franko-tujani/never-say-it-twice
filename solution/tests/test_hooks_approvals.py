@@ -54,7 +54,9 @@ class RepeatedApprovalTest(unittest.TestCase):
         self.assertEqual(self.prompt("Push, and merge!"), approval("push merge"))
 
     def test_refusals_and_questions_do_not_count(self):
-        for text in ("don't merge it", "no, do not merge it", "wait, merge it?", "merge it?"):
+        for text in ("don't merge it", "no, do not merge it", "wait, merge it?", "merge it?",
+                     "won't merge it", "can't merge it", "doesn't merge it", "didn't merge it",
+                     "cannot merge it", "nope, merge it"):
             with self.subTest(text=text):
                 self.prompt(text)
                 self.assertNotIn("approved", self.prompt(text) or "")  # the decision nudge may still fire
