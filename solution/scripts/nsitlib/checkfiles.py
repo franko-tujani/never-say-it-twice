@@ -1,0 +1,132 @@
+"""Check files: `.claude/checks/<slug>.py` with test(lines, i), scanned with ast and run in a child."""
+from __future__ import annotations
+
+import ast
+import difflib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from . import hookio
+
+CHECKS_DIR = ".claude/checks"
+RUNNER = Path(__file__).with_name("checkrun.py")
+TIMEOUT_SECONDS = 2
+
+FORBIDDEN_NAMES = {
+    "open", "exec", "eval", "compile", "__import__", "getattr", "setattr", "delattr",
+    "globals", "locals", "vars", "input", "breakpoint",
+}
+RE_ATTRIBUTES = {
+    "search", "match", "fullmatch", "compile", "findall", "finditer", "escape", "sub", "split",
+    "I", "IGNORECASE", "M", "MULTILINE", "S", "DOTALL", "X", "VERBOSE",
+}
+COMMENT_STARTS = ("//", "#", "*", "/*", "--", "<!--")
+
+
+def scan_check(source: str) -> Optional[str]:
+    """None when the check may run, else why not. The gate: run_check never starts a refused file."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return "can't be parsed"
+    top_level = set(map(id, tree.body))
+    re_uses = set()  # `re` names that are the object of an allow-listed attribute
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if id(node) not in top_level or [(a.name, a.asname) for a in node.names] != [("re", None)]:
+                return "imports something other than re"
+        elif isinstance(node, ast.ImportFrom):
+            return "imports something other than re"
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("_") or node.attr in ("format", "format_map"):  # "{0.__x__}" reads attributes
+                return "uses " + node.attr
+            if isinstance(node.value, ast.Name) and node.value.id == "re":
+                if node.attr not in RE_ATTRIBUTES:
+                    return "uses re." + node.attr
+                re_uses.add(id(node.value))
+        elif isinstance(node, ast.Name):
+            if node.id in FORBIDDEN_NAMES or node.id.startswith("__"):
+                return "uses " + node.id
+        elif type(node).__name__ == "MatchClass":  # `case x(__class__=y)` reads an attribute by string
+            for attr in node.kwd_attrs:
+                if attr.startswith("_"):
+                    return "uses " + attr
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "re" and id(node) not in re_uses:
+            return "uses re other than as re.<name>"  # `r = re` would dodge the attribute list
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "test":
+            args = node.args
+            if len(args.posonlyargs) + len(args.args) == 2 and not (args.vararg or args.kwonlyargs or args.kwarg):
+                return None
+    return "has no test(lines, i)"
+
+
+def text_after(tool_name: str, tool_input: dict, current: Optional[str]) -> Optional[str]:
+    """The file text once an Edit, MultiEdit or Write has been applied; None when it can't be worked out."""
+    if tool_name == "Write":
+        content = tool_input.get("content")
+        return content if isinstance(content, str) else None
+    if tool_name == "Edit":
+        edits = [tool_input]
+    elif tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        if not isinstance(edits, list):
+            return None
+    else:
+        return None
+    text = current
+    for edit in edits:
+        if text is None or not isinstance(edit, dict):
+            return None
+        old, new = edit.get("old_string"), edit.get("new_string")
+        if not isinstance(old, str) or not isinstance(new, str) or not old or old not in text:
+            return None
+        text = text.replace(old, new, -1 if edit.get("replace_all") is True else 1)
+    return text
+
+
+def added_lines(before: str, after: str) -> List[int]:
+    """0-based indexes into after.splitlines() of lines that are new."""
+    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    added: List[int] = []
+    for tag, _, _, j1, j2 in matcher.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.extend(range(j1, j2))
+    return added
+
+
+def is_comment(line: str) -> bool:
+    return line.lstrip().startswith(COMMENT_STARTS)
+
+
+def candidate_lines(lines: List[str], indexes: List[int], slug: str) -> List[int]:
+    marker = "nsit-ok: " + slug
+    return [i for i in indexes if not is_comment(lines[i]) and marker not in lines[i]]
+
+
+def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[List[int]]:
+    """Hit indexes, or None when the check can't be used (missing, refused, crash, bad output, timeout)."""
+    try:
+        source = check.read_text(encoding="utf-8")
+        if scan_check(source) is not None:
+            return None
+        done = subprocess.run(
+            [sys.executable, "-I", str(RUNNER), str(check)],
+            input=json.dumps({"lines": lines, "indexes": indexes}),
+            capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
+        )
+        if done.returncode != 0:
+            raise RuntimeError("check exited %d: %s" % (done.returncode, done.stderr[-500:]))
+        hits = json.loads(done.stdout)["hits"]
+        if not isinstance(hits, list) or not all(type(h) is int and h in indexes for h in hits):
+            raise ValueError("check returned unusable hits")
+        return hits
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        hookio.log_error(exc, "check:" + check.name)
+        return None

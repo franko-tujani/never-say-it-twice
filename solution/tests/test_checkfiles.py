@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path
+
+import support  # noqa: F401  (puts scripts/ on sys.path)
+from nsitlib import checkfiles
+
+GOOD = "import re\n\ndef test(lines, i):\n    return re.search(r'x', lines[i])\n"
+
+
+def with_body(body: str) -> str:
+    return "import re\n\ndef test(lines, i):\n    " + body + "\n"
+
+
+class ScanTests(unittest.TestCase):
+    def test_good_check_is_runnable(self):
+        self.assertIsNone(checkfiles.scan_check(GOOD))
+
+    def test_other_imports_refused(self):
+        for src in ("import os\n" + GOOD, "from re import search\n" + GOOD,
+                    "import re as r\n" + GOOD, GOOD + "def f():\n    import re\n"):
+            self.assertEqual(checkfiles.scan_check(src), "imports something other than re", src)
+
+    def test_forbidden_names(self):
+        self.assertEqual(checkfiles.scan_check(with_body("return open('f')")), "uses open")
+        self.assertEqual(checkfiles.scan_check(with_body("g = getattr\n    return g")), "uses getattr")
+
+    def test_re_attributes_allow_listed(self):
+        self.assertEqual(checkfiles.scan_check(with_body("return re.enum.sys")), "uses re.enum")
+        self.assertIsNone(checkfiles.scan_check(with_body("return re.compile('x', re.I).search(lines[i])")))
+
+    def test_re_cannot_be_aliased(self):
+        self.assertIsNotNone(checkfiles.scan_check(with_body("r = re\n    return r.enum")))
+
+    def test_dunder_attributes_refused(self):
+        self.assertEqual(checkfiles.scan_check(with_body("return ().__class__")), "uses __class__")
+        self.assertEqual(checkfiles.scan_check(with_body("return re.compile.__globals__")), "uses __globals__")
+        self.assertEqual(checkfiles.scan_check(with_body("return f'{lines.__class__}'")), "uses __class__")
+
+    def test_format_string_attribute_access_refused(self):
+        self.assertEqual(checkfiles.scan_check(with_body("return '{0.__class__}'.format(lines)")), "uses format")
+
+    def test_missing_test_function(self):
+        self.assertEqual(checkfiles.scan_check("import re\n"), "has no test(lines, i)")
+        self.assertEqual(checkfiles.scan_check("import re\ndef test(lines):\n    return 1\n"),
+                         "has no test(lines, i)")
+
+    def test_syntax_error(self):
+        self.assertEqual(checkfiles.scan_check("def test(:\n"), "can't be parsed")
+
+
+class TextAfterTests(unittest.TestCase):
+    def test_write(self):
+        self.assertEqual(checkfiles.text_after("Write", {"content": "new"}, "old"), "new")
+        self.assertEqual(checkfiles.text_after("Write", {"content": "new"}, None), "new")
+
+    def test_edit_first_only(self):
+        inp = {"old_string": "a", "new_string": "b"}
+        self.assertEqual(checkfiles.text_after("Edit", inp, "aXa"), "bXa")
+
+    def test_edit_replace_all(self):
+        inp = {"old_string": "a", "new_string": "b", "replace_all": True}
+        self.assertEqual(checkfiles.text_after("Edit", inp, "aXa"), "bXb")
+
+    def test_multiedit_in_order(self):
+        inp = {"edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "b", "new_string": "c"}]}
+        self.assertEqual(checkfiles.text_after("MultiEdit", inp, "a"), "c")
+
+    def test_missing_old_string(self):
+        self.assertIsNone(checkfiles.text_after("Edit", {"old_string": "z", "new_string": "b"}, "a"))
+        inp = {"edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "z", "new_string": "c"}]}
+        self.assertIsNone(checkfiles.text_after("MultiEdit", inp, "a"))
+
+    def test_no_current_text(self):
+        self.assertIsNone(checkfiles.text_after("Edit", {"old_string": "a", "new_string": "b"}, None))
+
+    def test_other_tools(self):
+        self.assertIsNone(checkfiles.text_after("Bash", {"command": "ls"}, "a"))
+
+
+class AddedLinesTests(unittest.TestCase):
+    def test_insert(self):
+        self.assertEqual(checkfiles.added_lines("a\nb\n", "a\nx\nb\n"), [1])
+
+    def test_new_file(self):
+        self.assertEqual(checkfiles.added_lines("", "a\nb"), [0, 1])
+
+    def test_replace(self):
+        self.assertEqual(checkfiles.added_lines("a\nb\n", "a\nc\n"), [1])
+
+    def test_added_lines_crlf(self):
+        self.assertEqual(checkfiles.added_lines("a\r\nb\r\n", "a\r\nx\r\nb\r\n"), [1])
+
+
+class CandidateTests(unittest.TestCase):
+    def test_comments_and_exemptions_dropped(self):
+        lines = ["  // x", "# x", "<!-- x", "-- x", " * x", "/* x", "foo()  // nsit-ok: s1 legacy", "foo()  // other"]
+        self.assertEqual(checkfiles.candidate_lines(lines, list(range(len(lines))), "s1"), [7])
+
+    def test_other_slug_exemption_does_not_count(self):
+        self.assertEqual(checkfiles.candidate_lines(["foo() // nsit-ok: s2"], [0], "s1"), [0])
+
+
+class RunCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        patch = mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": str(self.dir / "data")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.dir / "data").mkdir()
+
+    def check(self, src: str) -> Path:
+        path = self.dir / "c.py"
+        path.write_text(src, encoding="utf-8")
+        return path
+
+    def test_hits(self):
+        path = self.check("import re\ndef test(lines, i):\n    return re.search('bad', lines[i]) is not None\n")
+        self.assertEqual(checkfiles.run_check(path, ["bad", "ok", "bad"], [0, 1, 2]), [0, 2])
+
+    def test_missing_file(self):
+        self.assertIsNone(checkfiles.run_check(self.dir / "nope.py", ["a"], [0]))
+
+    def test_refused_by_scan_never_runs(self):
+        marker = self.dir / "ran"
+        src = "import os\nos.system('touch %s')\ndef test(lines, i):\n    return 1\n" % marker
+        self.assertIsNone(checkfiles.run_check(self.check(src), ["a"], [0]))
+        self.assertFalse(marker.exists())
+
+    def test_crash(self):
+        self.assertIsNone(checkfiles.run_check(self.check(with_body("return lines[99]")), ["a"], [0]))
+
+    def test_timeout(self):
+        self.assertIsNone(checkfiles.run_check(self.check(with_body("while True:\n        pass")), ["a"], [0]))
+
+    def test_restricted_builtins(self):
+        path = self.check(with_body("return type(lines)"))
+        self.assertIsNone(checkfiles.run_check(path, ["a"], [0]))
+
+    def test_no_builtins_leak(self):
+        path = self.check(with_body("return __builtins__"))
+        self.assertIsNone(checkfiles.run_check(path, ["a"], [0]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,23 @@
+"""Child process for a check file: python3 -I checkrun.py <check path>. Run only after checkfiles.scan_check."""
+import builtins
+import json
+import re
+import sys
+
+
+def only_re(name, *args, **kwargs):
+    if name != "re":
+        raise ImportError(name)
+    return re
+
+
+names = "len range any all enumerate min max str int bool isinstance list tuple set dict sorted reversed zip abs"
+allowed = {name: getattr(builtins, name) for name in names.split()}
+allowed["__import__"] = only_re
+
+if __name__ == "__main__":
+    data = json.load(sys.stdin)
+    scope = {"__builtins__": allowed}
+    exec(compile(open(sys.argv[1], encoding="utf-8").read(), "check", "exec"), scope)
+    hits = [i for i in data["indexes"] if scope["test"](data["lines"], i)]
+    print(json.dumps({"hits": hits}))
