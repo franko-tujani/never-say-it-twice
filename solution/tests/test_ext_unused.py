@@ -100,10 +100,6 @@ class UnusedRulesTest(unittest.TestCase):
         self.assertNotIn("Unused:", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UnusedBackedByTest(unittest.TestCase):
     def test_unused_rule_names_its_check(self):
         data = support.temp_dir(self)
@@ -116,3 +112,7 @@ class UnusedBackedByTest(unittest.TestCase):
             self.assertEqual(code, 0, err)
         text = out["hookSpecificOutput"]["additionalContext"]
         self.assertIn(".claude/rules/team.md: no use in the last 20 sessions; backed by eslint.config.js", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

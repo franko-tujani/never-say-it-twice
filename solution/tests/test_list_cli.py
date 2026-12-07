@@ -75,16 +75,13 @@ class ListCliTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "No rules kept yet."))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ListCheckColumnTest(unittest.TestCase):
     def test_check_column(self):
         data = temp_dir(self)
         project = make_project(self, {
             ".claude/rules/a-team.md": "---\nbacked-by: \"eslint.config.js\"\n---\nNo any.\n",
             ".claude/rules/b-agent.md": "---\nbreaks-if: { check: x.py }\n---\nNo foo.\n",
+            ".claude/rules/c-both.md": "---\nbacked-by: \"eslint.config.js\"\nbreaks-if: { check: x.py }\n---\nNo bar.\n",
         })
         code, out, err = run_cli(["list"], project, data)
         self.assertEqual((code, err), (0, ""))
@@ -92,3 +89,8 @@ class ListCheckColumnTest(unittest.TestCase):
         self.assertEqual(lines[0], HEADER)
         self.assertTrue(lines[2].endswith("| eslint.config.js |  |"), lines[2])
         self.assertTrue(lines[3].endswith("| .claude/checks/x.py |  |"), lines[3])
+        self.assertTrue(lines[4].endswith("| eslint.config.js |  |"), lines[4])  # backed-by wins over the check file
+
+
+if __name__ == "__main__":
+    unittest.main()
