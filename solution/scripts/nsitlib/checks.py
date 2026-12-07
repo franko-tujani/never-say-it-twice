@@ -8,7 +8,7 @@ import subprocess
 from difflib import SequenceMatcher
 from datetime import date
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from .hookio import data_dir
 from .match import command_segments, glob_to_regex
@@ -206,8 +206,8 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     return reasons
 
 
-def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, str]]:
-    """(item, claimed path) of each backticked path that is neither at the root nor next to the file."""
+def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[Tuple[str, int, str, str]]:
+    """(file, line, token, claimed path) of each backticked path that is neither at the root nor next to the file."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -224,7 +224,7 @@ def _stale_tokens(path: Path, root: Path, rel: str, skip_header: bool) -> List[T
             for token in BACKTICKED.findall(lines[number]):
                 claimed = _claimed_file(token, root)
                 if claimed and not (root / claimed).exists() and not (path.parent / claimed).exists():
-                    items.append(("%s:%d: `%s` doesn't exist" % (rel, number + 1, token), claimed))
+                    items.append((rel, number + 1, token, claimed))
     return items
 
 
@@ -261,24 +261,93 @@ def _claimed_file(token: str, root: Path) -> Optional[str]:
     return None
 
 
+# old path -> (kind, new path, short sha); the newest event of each path
+History = Dict[str, Tuple[str, Optional[str], str]]
+MAX_HOPS = 10
+
+
+def _path_history(root: Path) -> Optional[History]:
+    """Paths git history shows as deleted or renamed away; None when git can't say."""
+    log = _git(root, "-c", "core.quotepath=off", "log", "--diff-filter=DR", "-M",
+               "--relative", "--name-status", "--pretty=format:%h", "HEAD", "--")
+    if log is None or log.returncode != 0:
+        return None
+    history: History = {}
+    sha = ""
+    for line in log.stdout.splitlines():  # newest commit first, so the first event of a path wins
+        columns = line.split("\t")
+        if len(columns) == 1:
+            sha = line.strip() or sha
+        elif columns[0] == "D" and len(columns) == 2:
+            history.setdefault(columns[1], ("deleted", None, sha))
+        elif columns[0].startswith("R") and len(columns) == 3:
+            history.setdefault(columns[1], ("moved", columns[2], sha))
+    return history
+
+
+def _last_event(history: History, claimed: str) -> Optional[Tuple[str, str, Optional[str], str]]:
+    """(path, kind, new path, sha) of the newest event for a path equal to claimed or ending in /claimed."""
+    if claimed in history:
+        kind, new, sha = history[claimed]
+        return claimed, kind, new, sha
+    for old, (kind, new, sha) in history.items():
+        if old.endswith("/" + claimed):
+            return old, kind, new, sha
+    return None
+
+
+def _history_reason(claimed: str, history: History, tails: Set[str], root: Path) -> Optional[str]:
+    """Why a path that is not here is stale, or None when git never had it."""
+    event = _last_event(history, claimed)
+    if event is None:
+        return None
+    _, kind, new, sha = event
+    for _ in range(MAX_HOPS):
+        if kind == "deleted" or new is None:
+            return "was deleted (%s)" % sha
+        if new in tails or (root / new).exists():
+            break
+        further = _last_event(history, new)
+        if further is None:
+            break
+        _, kind, next_new, next_sha = further
+        if kind == "moved":
+            new, sha = next_new, next_sha
+        else:
+            return "was deleted (%s)" % next_sha
+    return "moved to `%s` (%s)" % (new, sha)
+
+
 def stale_lines(root: Path, rules: Optional[List[Rule]] = None,
                 files: Optional[List[str]] = None) -> List[str]:
-    """Backticked paths in CLAUDE.md and rule bodies that name no file.
+    """Backticked paths in CLAUDE.md and rule bodies that git history shows were moved or deleted.
 
     A path counts as present when it is at the root, next to the file that names it, or is the
-    tail of a project file or directory: `lib.rs` for `app/src/lib.rs`."""
+    tail of a project file or directory: `lib.rs` for `app/src/lib.rs`. A path that is not present
+    is reported only if it was once in the repo; with no git history nothing is reported."""
     if rules is None:
         rules = load_rules(root)[0]
-    missing: List[Tuple[str, str]] = []
+    missing: List[Tuple[str, int, str, str]] = []
     for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
         missing += _stale_tokens(root / rel, root, rel, skip_header=False)
     for rule in rules:
         missing += _stale_tokens(rule.path, root, rule.rel, skip_header=True)
     if not missing:
         return []
+    history = _path_history(root)
+    if history is None:
+        return []
     tails = _path_tails(project_files(root) if files is None else files)
-    return [item for item, claimed in missing
-            if _strip_dot_slash(claimed).rstrip("/") not in tails]
+    items: List[str] = []
+    for rel, line, token, claimed in missing:
+        claimed = _strip_dot_slash(claimed).rstrip("/")
+        if claimed in tails:
+            continue
+        why = _history_reason(claimed, history, tails, root)
+        item = "%s:%d: `%s` %s" % (rel, line, token, why)
+        if why and item not in items:
+            items.append(item)
+    return items
 
 
 def _strip_dot_slash(path: str) -> str:

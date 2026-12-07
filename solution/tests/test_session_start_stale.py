@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 
 from tests.support import make_project, run_hook, temp_dir
@@ -9,6 +10,11 @@ def start(case: unittest.TestCase, project) -> str:
     code, out, err = run_hook("SessionStart", {"session_id": "s1"}, project, temp_dir(case))
     case.assertEqual(code, 0)
     return out["hookSpecificOutput"]["additionalContext"]
+
+
+def git(project, *args: str) -> None:
+    subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=str(project),
+                   check=True, capture_output=True)
 
 
 def rule(header: str) -> str:
@@ -55,40 +61,120 @@ class SessionStartStaleTest(unittest.TestCase):
         self.assertIn('file "./scripts/x.sh" doesn\'t exist', start(self, p))
 
     def test_claude_md_backticked_path(self):
-        p = make_project(self, {"CLAUDE.md": "# Notes\n\nConfig lives in `src/config/app.ts`.\n"
-                                             "Run `npm test` and see `README` and `https://a.b/c`.\n"
-                                             "```\n`src/in/fence.ts`\n```\n"})
+        p = make_project(self, {"src/config/app.ts": "x", "CLAUDE.md": (
+            "# Notes\n\nConfig lives in `src/config/app.ts`.\n"
+            "Run `npm test` and see `README` and `https://a.b/c`.\n"
+            "```\n`src/in/fence.ts`\n```\n")})
+        git(p, "rm", "-q", "src/config/app.ts")
+        git(p, "commit", "-qm", "drop config")
         text = start(self, p)
-        self.assertIn("- CLAUDE.md:3: `src/config/app.ts` doesn't exist", text)
+        self.assertRegex(text, r"- CLAUDE.md:3: `src/config/app.ts` was deleted \([0-9a-f]+\)")
         self.assertNotIn("npm test", text)
         self.assertNotIn("README", text)
         self.assertNotIn("fence.ts", text)
 
+    def test_moved_file_names_its_new_path(self):
+        p = make_project(self, {"src/old.py": "x", "CLAUDE.md": "Entry is `src/old.py`.\n"})
+        git(p, "mv", "src/old.py", "src/new.py")
+        git(p, "commit", "-qm", "rename")
+        self.assertRegex(start(self, p), r"- CLAUDE.md:1: `src/old.py` moved to `src/new.py` \([0-9a-f]+\)")
+
+    def test_moved_twice_follows_the_chain(self):
+        p = make_project(self, {"a.py": "x", "CLAUDE.md": "Entry is `a.py`.\n"})
+        for old, new in (("a.py", "b.py"), ("b.py", "c.py")):
+            git(p, "mv", old, new)
+            git(p, "commit", "-qm", "rename")
+        self.assertRegex(start(self, p), r"`a.py` moved to `c.py` \(")
+
+    def test_moved_then_deleted_is_deleted(self):
+        p = make_project(self, {"a.py": "x", "CLAUDE.md": "Entry is `a.py`.\n"})
+        git(p, "mv", "a.py", "b.py")
+        git(p, "commit", "-qm", "rename")
+        git(p, "rm", "-q", "b.py")
+        git(p, "commit", "-qm", "drop")
+        self.assertRegex(start(self, p), r"`a.py` was deleted \(")
+
+    def test_project_in_a_subfolder_of_the_repo_uses_root_relative_paths(self):
+        top = make_project(self, {"pkg/app/src/old.py": "x", "pkg/app/src/keep.py": "x",
+                                  "pkg/other/gone.py": "x"})
+        app = top / "pkg" / "app"
+        (app / "CLAUDE.md").write_text("See `src/old.py` and `gone.py` and `src/keep.py`.\n")
+        git(top, "add", "-A")
+        git(top, "commit", "-qm", "notes")
+        git(top, "mv", "pkg/app/src/old.py", "pkg/app/src/new.py")
+        git(top, "rm", "-q", "pkg/other/gone.py")
+        git(top, "commit", "-qm", "changes")
+        text = start(self, app)
+        self.assertRegex(text, r"`src/old.py` moved to `src/new.py` \(")
+        self.assertNotIn("gone.py", text)
+
+    def test_deleted_then_added_again_is_present(self):
+        p = make_project(self, {"a.py": "x", "CLAUDE.md": "Entry is `a.py`.\n"})
+        git(p, "rm", "-q", "a.py")
+        git(p, "commit", "-qm", "drop")
+        (p / "a.py").write_text("x")
+        git(p, "add", "a.py")
+        git(p, "commit", "-qm", "back")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_present_file_is_not_reported(self):
+        p = make_project(self, {"src/a.py": "x", "CLAUDE.md": "Entry is `src/a.py`.\n"})
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_paths_never_in_git_are_not_reported(self):
+        p = make_project(self, {"CLAUDE.md": (
+            "Pattern `.svelte.js`, placeholder `db/sql/00N_name.sql`, runtime `latest.json`,\n"
+            "folder `backups/`, secret `keys/keystore.properties`, and SvelteKit has no `svelte.config.js`.\n")})
+        (p / "keys").mkdir()
+        (p / "keys" / "keystore.properties").write_text("x")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_ignored_file_on_disk_is_not_reported(self):
+        p = make_project(self, {".gitignore": "secret.env\n", "CLAUDE.md": "Keys in `secret.env`.\n"})
+        (p / "secret.env").write_text("x")
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_no_git_repo_reports_no_stale_lines(self):
+        p = make_project(self, {"CLAUDE.md": "Config in `src/gone.ts`.\n"}, git=False)
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_same_token_twice_on_a_line_is_listed_once(self):
+        p = make_project(self, {"a.py": "x", "CLAUDE.md": "Use `a.py` and again `a.py`.\n"})
+        git(p, "rm", "-q", "a.py")
+        git(p, "commit", "-qm", "drop")
+        self.assertEqual(start(self, p).count("`a.py` was deleted"), 1)
+
     def test_prose_tokens_not_reported(self):
-        p = make_project(self, {"src/a.py": "x", "CLAUDE.md": (
+        p = make_project(self, {"src/a.py": "x", "src/b.py": "x", "src/old/c.py": "x", "CLAUDE.md": (
             "Send `application/json`, use `and/or`, call `/api/users`, see `os.path`.\n"
-            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` and `src/old/` do not.\n")})
+            "Line `src/a.py:12` and `src/a.py#L3` exist; `src/b.py:12` is gone.\n")})
+        git(p, "rm", "-q", "src/b.py")
+        git(p, "commit", "-qm", "drop")
         text = start(self, p)
         for prose in ("application/json", "and/or", "/api/users", "os.path", "src/a.py"):
             self.assertNotIn(prose, text)
-        self.assertIn("CLAUDE.md:2: `src/b.py:12` doesn't exist", text)
-        self.assertIn("CLAUDE.md:2: `src/old/` doesn't exist", text)
+        self.assertIn("CLAUDE.md:2: `src/b.py:12` was deleted", text)
 
     def test_backticked_path_in_rule_body_and_existing(self):
-        p = make_project(self, {"src/a.py": "x",
+        p = make_project(self, {"src/a.py": "x", "gone/b.py": "x",
                                 ".claude/rules/r.md": "---\nnote: 1\n---\nSee `src/a.py` and `gone/b.py`.\n"})
+        git(p, "rm", "-q", "gone/b.py")
+        git(p, "commit", "-qm", "drop")
         text = start(self, p)
-        self.assertIn(".claude/rules/r.md:4: `gone/b.py` doesn't exist", text)
+        self.assertIn(".claude/rules/r.md:4: `gone/b.py` was deleted", text)
         self.assertNotIn("src/a.py", text)
 
     def test_basename_and_nested_tail_paths_exist(self):
-        p = make_project(self, {"app/src/lib.rs": "x", "app/src/services/x.rs": "x", "CLAUDE.md": (
+        p = make_project(self, {"app/src/lib.rs": "x", "app/src/services/x.rs": "x",
+                                "app/src/services/y.rs": "x", "CLAUDE.md": (
             "Entry is `lib.rs`; sync lives in `services/x.rs` and `services/`.\n"
             "Mind `.rs` files. Gone: `services/y.rs`.\n")})
+        git(p, "rm", "-q", "app/src/services/y.rs")
+        git(p, "commit", "-qm", "drop")
         text = start(self, p)
         for present in ("lib.rs", "services/x.rs", "`services/`", "`.rs`"):
             self.assertNotIn(present, text)
-        self.assertIn("CLAUDE.md:2: `services/y.rs` doesn't exist", text)
+        self.assertIn("CLAUDE.md:2: `services/y.rs` was deleted", text)
 
 
 if __name__ == "__main__":
