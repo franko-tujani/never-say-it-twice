@@ -10,8 +10,10 @@ from datetime import date
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
+from .hookio import data_dir
 from .match import command_segments, glob_to_regex
 from .rules import Rule, _header_end, load_rules
+from .state import ProjectState, session_number
 
 NOTE_INTRO = ("nsit housekeeping. Bring these to the person as one proposal early in this session; "
               "change nothing without a yes:")
@@ -359,6 +361,34 @@ def long_claude_md(root: Path) -> List[str]:
     return items
 
 
+UNUSED_SESSIONS = 20
+UNUSED_DAYS = 14
+
+
+def unused_rules(root: Path, rules: List[Rule], today: date) -> List[str]:
+    """Scoped rules with no hit in the last 20 sessions that were said at least 14 days ago.
+
+    Says nothing until 20 sessions have been recorded; global rules load every session, so never count."""
+    project = ProjectState.load(data_dir(), root)
+    n = session_number(project)
+    since = (project.counts.get("sessions") or {}).get("since")
+    if not isinstance(since, int) or n - since < UNUSED_SESSIONS:
+        return []
+    items = []
+    for rule in rules:
+        if not (rule.paths or rule.commands):
+            continue
+        try:
+            said = date.fromisoformat(str(rule.fields.get("said-on")))
+        except ValueError:
+            continue
+        hit = (project.counts.get("hit:" + rule.slug) or {}).get("session")
+        recent = isinstance(hit, int) and n - hit < UNUSED_SESSIONS
+        if not recent and (today - said).days >= UNUSED_DAYS:
+            items.append("%s: no use in the last %d sessions" % (rule.rel, UNUSED_SESSIONS))
+    return items
+
+
 def housekeeping(root: Path, today: date) -> Optional[str]:
     """The note for session start, or None when there is nothing to bring up."""
     rules, unreadable = load_rules(root)
@@ -369,6 +399,7 @@ def housekeeping(root: Path, today: date) -> Optional[str]:
         ("Stale:", stale + stale_lines(root, rules, files)),
         ("Duplicates:", duplicates(root, rules)),
         ("Long:", long_claude_md(root)),
+        ("Unused:", unused_rules(root, rules, today)),
         ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable]),
     ]
     lines = [NOTE_INTRO]

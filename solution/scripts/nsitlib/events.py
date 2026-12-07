@@ -6,10 +6,11 @@ from typing import Callable, Dict, List, Optional
 
 from .checks import housekeeping, today
 from .hookio import context, data_dir, deny, log_error
-from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches
+from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
-from .state import SessionState, fingerprint, prune_sessions
+from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
+                    safe_session_id)
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -21,6 +22,9 @@ ON_LINE = ("nsit is on: when the person states a decision, correction or reason 
 def _session_start(payload: dict, root: Path) -> Optional[dict]:
     prune_sessions(data_dir())
     try:
+        # a resume or compaction continues a session; a missing source counts, as older payloads lack it
+        if payload.get("source") in (None, "startup", "clear"):
+            count_session(ProjectState.load(data_dir(), root))
         note = housekeeping(root, today())
     except Exception as exc:  # a broken check must not hide the "nsit is on" line
         log_error(exc, "SessionStart")
@@ -157,11 +161,13 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         blocking = [r for r in _broken_rules(payload, root) if r.block]
         if blocking:
             deny_reason = _blocked_reason(blocking[0])
+            record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug])  # a working block is a use
     if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
             contexts += [_reminder(r) for r in reminders]
             _mark_shown(payload, reminders)
+            record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders])
     return _output("PreToolUse", contexts, deny_reason)
 
 
@@ -200,12 +206,53 @@ def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
                                "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
     else:
         entry["count"] = entry.get("count", 1) + 1
+    cross = _cross_session_note(payload, root, fp, state)
     state.save()
-    if entry is not None and entry["count"] == 2:
+    if cross:
+        return _output("PostToolUseFailure", [cross], None)
+    if entry is not None and entry["count"] == 2 and "fail:" + fp not in state.shown:
         return _output("PostToolUseFailure", [
             "nsit: `%s` keeps failing. Find out how this project does it, "
             "then propose a rule (remember skill)." % safe[:200]], None)
     return None
+
+
+CROSS_SESSION_FAILURES = 3
+
+
+def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState) -> Optional[str]:
+    """Count this failure once per session in the project state; a note once a command has failed
+    in 3 sessions and no rule covers it. Marks the note shown in `state` (the caller saves it)."""
+    if not fp:
+        return None
+    session = safe_session_id(payload.get("session_id"))
+    project = ProjectState.load(data_dir(), root)
+    entry = project.counts.get("fail:" + fp)
+    changed = False
+    if not isinstance(entry, dict) or not isinstance(entry.get("n"), int) or isinstance(entry.get("n"), bool):
+        entry = {"n": 0, "last": ""}
+        project.counts["fail:" + fp] = entry
+        changed = True
+    if entry.get("last") != session:
+        entry["n"] += 1
+        entry["last"] = session
+        changed = True
+    if changed:
+        project.save()
+    if entry["n"] < CROSS_SESSION_FAILURES or "fail:" + fp in state.shown:
+        return None
+    if any(command_matches(rule.commands, fp) for rule in load_rules(root)[0] if rule.commands):
+        return None
+    state.shown.add("fail:" + fp)
+    return ("nsit: `%s` has failed in %d sessions. Find out how the project does it, "
+            "then propose a rule (remember skill)." % (fp, entry["n"]))
+
+
+def _forget_failures(root: Path, fp: str) -> None:
+    """The command works again: its sessions with failures stop counting towards the note."""
+    project = ProjectState.load(data_dir(), root)
+    if project.counts.pop("fail:" + fp, None) is not None:
+        project.save()
 
 
 def _fix_note(payload: dict, root: Path) -> Optional[str]:
@@ -225,6 +272,7 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
         if failed_fp == fp:
             failure["resolved"] = True  # the same command passed on retry: nothing to learn
             changed = True
+            _forget_failures(root, fp)
             continue
         related = failed_fp.split()[:1] == fp.split()[:1] or (last and failure.get("last") == last)
         if not related:
@@ -259,8 +307,20 @@ def _post_tool_use(payload: dict, root: Path) -> Optional[dict]:
     fix = _fix_note(payload, root)
     if fix:
         contexts.append(fix)
-    contexts += [_break_note(r) for r in _broken_rules(payload, root) if not r.block]
+    broken = [r for r in _broken_rules(payload, root) if not r.block]
+    contexts += [_break_note(r) for r in broken]
+    if broken:
+        record_hit(ProjectState.load(data_dir(), root), [r.slug for r in broken])
     return _output("PostToolUse", contexts, None)
+
+
+def _instructions_loaded(payload: dict, root: Path) -> Optional[dict]:
+    """Record that a rule file was loaded; says nothing."""
+    file_path = payload.get("file_path")
+    rel = rel_to_root(file_path, root) if isinstance(file_path, str) and file_path else None
+    if rel and rel.startswith(".claude/rules/") and rel.endswith(".md"):
+        record_hit(ProjectState.load(data_dir(), root), [Path(rel).stem])
+    return None
 
 
 # Later tasks add their parts to the two handlers above or replace the other entries.
@@ -270,4 +330,5 @@ HANDLERS: Dict[str, Handler] = {
     "PreToolUse": _pre_tool_use,
     "PostToolUse": _post_tool_use,
     "PostToolUseFailure": _post_tool_use_failure,
+    "InstructionsLoaded": _instructions_loaded,
 }

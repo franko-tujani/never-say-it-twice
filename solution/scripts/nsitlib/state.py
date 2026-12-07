@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, Iterable, List, Optional, Set
 
 from .match import command_segments
 
@@ -37,7 +37,7 @@ def _write_json_atomic(path: Path, data: dict) -> None:
         raise
 
 
-def _safe_session_id(session_id) -> str:
+def safe_session_id(session_id) -> str:
     if not isinstance(session_id, str):
         return "unknown"
     return re.sub(r"[^A-Za-z0-9_-]", "", session_id) or "unknown"
@@ -53,7 +53,7 @@ class SessionState:
 
     @classmethod
     def load(cls, data: Path, session_id: str) -> "SessionState":
-        path = data / "sessions" / (_safe_session_id(session_id) + ".json")
+        path = data / "sessions" / (safe_session_id(session_id) + ".json")
         raw = _read_json(path)
         shown = raw.get("shown")
         failures = raw.get("failures")
@@ -110,3 +110,33 @@ class ProjectState:
 
     def save(self) -> None:
         _write_json_atomic(self.path, {"counts": self.counts})
+
+
+def _int_field(entry: object, key: str) -> Optional[int]:
+    value = entry.get(key) if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def session_number(project: ProjectState) -> int:
+    return _int_field(project.counts.get("sessions"), "n") or 0
+
+
+def count_session(project: ProjectState) -> None:
+    """One more session started. `since` keeps the count before tracking began."""
+    entry = project.counts.get("sessions")
+    n = session_number(project)
+    since = _int_field(entry, "since")
+    project.counts["sessions"] = {"n": n + 1, "since": n if since is None else since}
+    project.save()
+
+
+def record_hit(project: ProjectState, slugs: Iterable[str]) -> None:
+    """Note that these rules were used in the current session; saves only when something changed."""
+    n = session_number(project)
+    changed = False
+    for slug in slugs:
+        if _int_field(project.counts.get("hit:" + slug), "session") != n:
+            project.counts["hit:" + slug] = {"session": n}
+            changed = True
+    if changed:
+        project.save()
