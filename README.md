@@ -52,7 +52,7 @@ To try it from a clone of this repo without installing, with only this plugin lo
 | Learned rules scoped to commands or moments, one per file | `<project>/.claude/learned/<slug>.md` (Claude Code never loads these; only the plugin's hook shows them) | yes, the project's |
 | Cleaned or replaced lines | `<project>/CLAUDE.md` (and any `.claude/rules/*.md` it merges) | yes, the project's |
 | Check files for rules that need one (see Rules with checks) | `<project>/.claude/checks/<slug>.py` | yes, the project's |
-| Per-session state: which reminders were shown, recent failures | `$CLAUDE_PLUGIN_DATA/sessions/<session_id>.json` | no |
+| Per-session state: which reminders were shown, recent failures, check verdicts (tool-use ids, line numbers) | `$CLAUDE_PLUGIN_DATA/sessions/<session_id>.json` | no |
 | Per-project counters for extensions: rule hits, repeated failing commands | `$CLAUDE_PLUGIN_DATA/projects/<hash of project path>.json` | no |
 | Error log of the plugin's own crashes | `$CLAUDE_PLUGIN_DATA/errors.log` | no |
 
@@ -114,7 +114,7 @@ A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash comma
   - a value after `--password`, `--token`, `--secret` or `--api-key`.
 
   The deny message names the kind of finding, never the value.
-- **Session state** holds only scrubbed command fingerprints (the first two words; three after a runner word, as in `bun run test` or `python3 -m pytest`), scrubbed commands and first error lines, rule slugs, counts and timestamps. Scrubbing replaces `.env` values (an inline ` # comment` is not part of the value), token patterns, secret assignments in any case, password flags, `-u user:password`, `-H` headers named like a key, token, auth, secret or cookie, `sshpass -p`, and `--body`/`--data`/`--value` in a command that mentions a secret, with a mask before anything is saved. Session files are pruned after 7 days.
+- **Session state** holds only scrubbed command fingerprints (the first two words; three after a runner word, as in `bun run test` or `python3 -m pytest`), scrubbed commands and first error lines, rule slugs, counts, timestamps, and for check verdicts tool-use ids and line numbers. Scrubbing replaces `.env` values (an inline ` # comment` is not part of the value), token patterns, secret assignments in any case, password flags, `-u user:password`, `-H` headers named like a key, token, auth, secret or cookie, `sshpass -p`, and `--body`/`--data`/`--value` in a command that mentions a secret, with a mask before anything is saved. Session files are pruned after 7 days.
 - **Known limits.** A value that starts with `$` is treated as a reference to a variable, not a secret. The guard doesn't catch a `-u user:password` argument or a credential header; only scrubbing masks those. `CLAUDE.md` files in subfolders aren't guarded.
 
 ## No network calls

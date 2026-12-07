@@ -20,6 +20,7 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
      rule <slug>": the hook has counted that break. A `CLAUDE.md` line has no count; if it keeps being
      broken, offer to move it into a rule file.
    - **Changed:** replace that line or rule in place, never add a second one.
+   - **Deleted:** deleting a rule deletes its check file or project entry on the same yes.
 3. **Pick the scope:**
    - files: `paths`
    - commands: `commands`

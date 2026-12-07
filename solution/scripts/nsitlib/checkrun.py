@@ -1,4 +1,4 @@
-"""Child process for a check file: python3 -I checkrun.py <check path>. Run only after checkfiles.scan_check."""
+"""Child process for a check file: python3 -I checkrun.py, with {"source", "lines", "indexes"} on stdin. Source is what checkfiles.scan_check passed."""
 import builtins
 import json
 import re
@@ -24,6 +24,6 @@ allowed["__import__"] = only_re
 if __name__ == "__main__":
     data = json.load(sys.stdin)
     scope = {"__builtins__": allowed}
-    exec(compile(open(sys.argv[1], encoding="utf-8").read(), "check", "exec"), scope)
+    exec(compile(data["source"], "check", "exec"), scope)
     hits = [i for i in data["indexes"] if scope["test"](data["lines"], i)]
     print(json.dumps({"hits": hits}))

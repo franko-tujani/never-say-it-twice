@@ -69,7 +69,7 @@ class ScanTests(unittest.TestCase):
 
     def test_generator_frame_escape_refused(self):
         for probe in (PROBE_1, PROBE_2):
-            self.assertRegex(checkfiles.scan_check(probe) or "", r"^uses (gi_frame|f_back|f_globals|write)")
+            self.assertRegex(checkfiles.scan_check(probe) or "", r"^uses (yield|gi_frame|f_back|f_globals|write)")
 
     def test_known_methods_allowed(self):
         body = "return any(x.strip().startswith('a') for x in lines[i].split(',')) or {}.get('k')"
@@ -90,6 +90,12 @@ class MatchClassTests(unittest.TestCase):
         for attr, why in (("__class__", "uses __class__"), ("gi_frame", "uses gi_frame")):
             src = "def test(lines, i):\n    match lines:\n        case list(%s=y):\n            return True\n" % attr
             self.assertEqual(checkfiles.scan_check("import re\n" + src), why)
+
+
+class YieldTests(unittest.TestCase):
+    def test_yield_refused(self):
+        self.assertEqual(checkfiles.scan_check(with_body("yield 1")), "uses yield")
+        self.assertEqual(checkfiles.scan_check(with_body("yield from []")), "uses yield")
 
 
 class TextAfterTests(unittest.TestCase):
@@ -114,6 +120,10 @@ class TextAfterTests(unittest.TestCase):
         inp = {"edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "z", "new_string": "c"}]}
         self.assertIsNone(checkfiles.text_after("MultiEdit", inp, "a"))
 
+    def test_crlf_file_multiline_edit(self):
+        inp = {"old_string": "a\nb", "new_string": "a\nx\nb"}
+        self.assertEqual(checkfiles.text_after("Edit", inp, "a\r\nb\r\nc\r\n"), "a\nx\nb\nc\n")
+
     def test_no_current_text(self):
         self.assertIsNone(checkfiles.text_after("Edit", {"old_string": "a", "new_string": "b"}, None))
 
@@ -135,10 +145,23 @@ class AddedLinesTests(unittest.TestCase):
         self.assertEqual(checkfiles.added_lines("a\r\nb\r\n", "a\r\nx\r\nb\r\n"), [1])
 
 
+class LargeFileTests(unittest.TestCase):
+    def test_one_inserted_line_in_big_file(self):
+        import time
+        before = "\n".join(["same"] * 20000)
+        after = "\n".join(["same"] * 10000 + ["new"] + ["same"] * 10000)
+        start = time.monotonic()
+        self.assertEqual(checkfiles.added_lines(before, after), [10000])
+        self.assertLess(time.monotonic() - start, 1)
+
+
 class CandidateTests(unittest.TestCase):
     def test_comments_and_exemptions_dropped(self):
         lines = ["  // x", "# x", "<!-- x", "-- x", " * x", "/* x", "foo()  // nsit-ok: s1 legacy", "foo()  // other"]
         self.assertEqual(checkfiles.candidate_lines(lines, list(range(len(lines))), "s1"), [7])
+
+    def test_longer_slug_exemption_does_not_count(self):
+        self.assertEqual(checkfiles.candidate_lines(["foo() // nsit-ok: s1-2", "foo() // nsit-ok: s1."], [0, 1], "s1"), [0])
 
     def test_other_slug_exemption_does_not_count(self):
         self.assertEqual(checkfiles.candidate_lines(["foo() // nsit-ok: s2"], [0], "s1"), [0])

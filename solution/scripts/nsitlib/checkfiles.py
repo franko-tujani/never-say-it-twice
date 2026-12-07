@@ -40,6 +40,8 @@ def scan_check(source: str) -> Optional[str]:
     top_level = set(map(id, tree.body))
     re_uses = set()  # `re` names that are the object of an allow-listed attribute
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return "uses yield"  # a generator is truthy, so every line would be a hit
         if isinstance(node, ast.Import):
             if id(node) not in top_level or [(a.name, a.asname) for a in node.names] != [("re", None)]:
                 return "imports something other than re"
@@ -93,7 +95,11 @@ def text_after(tool_name: str, tool_input: dict, current: Optional[str]) -> Opti
         if text is None or not isinstance(edit, dict):
             return None
         old, new = edit.get("old_string"), edit.get("new_string")
-        if not isinstance(old, str) or not isinstance(new, str) or not old or old not in text:
+        if not isinstance(old, str) or not isinstance(new, str) or not old:
+            return None
+        if "\r\n" in text and "\r" not in old:  # the tool sends \n endings; line numbers are unchanged
+            text = text.replace("\r\n", "\n")
+        if old not in text:
             return None
         text = text.replace(old, new, -1 if edit.get("replace_all") is True else 1)
     return text
@@ -101,11 +107,18 @@ def text_after(tool_name: str, tool_input: dict, current: Optional[str]) -> Opti
 
 def added_lines(before: str, after: str) -> List[int]:
     """0-based indexes into after.splitlines() of lines that are new."""
-    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    old, new = before.splitlines(), after.splitlines()
+    start = 0  # trim the common head and tail: the diff is quadratic on big files with repeated lines
+    while start < len(old) and start < len(new) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < len(old) - start and end < len(new) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    matcher = difflib.SequenceMatcher(None, old[start:len(old) - end], new[start:len(new) - end], autojunk=False)
     added: List[int] = []
     for tag, _, _, j1, j2 in matcher.get_opcodes():
         if tag in ("insert", "replace"):
-            added.extend(range(j1, j2))
+            added.extend(range(start + j1, start + j2))
     return added
 
 
@@ -114,8 +127,8 @@ def is_comment(line: str) -> bool:
 
 
 def candidate_lines(lines: List[str], indexes: List[int], slug: str) -> List[int]:
-    marker = "nsit-ok: " + slug
-    return [i for i in indexes if not is_comment(lines[i]) and marker not in lines[i]]
+    marker = re.compile(r"nsit-ok: %s(?![\w-])" % re.escape(slug))
+    return [i for i in indexes if not is_comment(lines[i]) and not marker.search(lines[i])]
 
 
 def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[List[int]]:
@@ -127,12 +140,12 @@ def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[Lis
         if scan_check(source) is not None:
             return None
         done = subprocess.run(
-            [sys.executable, "-I", str(RUNNER), str(check)],
-            input=json.dumps({"lines": lines, "indexes": indexes}),
+            [sys.executable, "-I", str(RUNNER)],
+            input=json.dumps({"source": source, "lines": lines, "indexes": indexes}),  # the scanned text itself
             capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
         )
         if done.returncode != 0:
-            raise RuntimeError("check exited %d: %s" % (done.returncode, done.stderr[-500:]))
+            raise RuntimeError("check exited %d" % done.returncode)  # stderr can quote edited lines
         hits = json.loads(done.stdout)["hits"]
         if not isinstance(hits, list) or not all(type(h) is int and h in indexes for h in hits):
             raise ValueError("check returned unusable hits")

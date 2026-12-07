@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -91,6 +92,9 @@ def _with_line(note: str, line: int) -> str:
     return "%s (line %d)%s%s" % (first, line, sep, rest)
 
 
+CHECK_BUDGET_SECONDS = 6
+
+
 def _check_hits(payload: dict, root: Path) -> List[Tuple[Rule, int]]:
     """Rules whose check file flags a line this Edit, MultiEdit or Write adds; the line is 1-based."""
     tool_name = payload.get("tool_name") or ""
@@ -118,7 +122,10 @@ def _check_hits(payload: dict, root: Path) -> List[Tuple[Rule, int]]:
     lines = after.splitlines()
     added = added_lines(current or "", after)
     hits: List[Tuple[Rule, int]] = []
+    started = time.monotonic()
     for rule in rules:
+        if time.monotonic() - started > CHECK_BUDGET_SECONDS or any(r.block for r, _ in hits):
+            break  # the hook has 10 s; unchecked rules fail open
         indexes = candidate_lines(lines, added, rule.slug)
         found = run_check(root / CHECKS_DIR / (rule.breaks_check or ""), lines, indexes) if indexes else None
         if found:
