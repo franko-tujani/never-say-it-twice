@@ -62,7 +62,7 @@ def scan_check(source: str) -> Optional[str]:
                 return "uses " + node.id
         elif type(node).__name__ == "MatchClass":  # `case x(__class__=y)` reads an attribute by string
             for attr in node.kwd_attrs:
-                if attr.startswith("_"):
+                if attr not in METHODS:
                     return "uses " + attr
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == "re" and id(node) not in re_uses:
@@ -140,3 +140,32 @@ def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[Lis
     except Exception as exc:
         hookio.log_error(exc, "check:" + check.name)
         return None
+
+
+def check_problems(root: Path, rules: list) -> List[str]:
+    """Session-start findings about check files and the rules that name them."""
+    items: List[str] = []
+    named = set()
+    for rule in rules:
+        name = rule.breaks_check
+        if name is None:
+            continue
+        named.add(name)
+        if not rule.breaks_edit:
+            items.append("%s: breaks-if has check but no edit globs" % rule.rel)
+    folder = root / CHECKS_DIR
+    try:
+        files = sorted(p for p in folder.glob("*.py") if p.is_file())
+    except OSError:
+        files = []
+    for path in files:
+        rel = "%s/%s" % (CHECKS_DIR, path.name)
+        try:
+            why = scan_check(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            why = "can't be read"
+        if why:
+            items.append("%s: check can't be run (%s)" % (rel, why))
+        if path.name not in named:
+            items.append("%s: no rule names this check" % rel)
+    return items

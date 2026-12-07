@@ -64,7 +64,7 @@ MASK = "[secret]"
 MIN_ENV_VALUE = 8
 EXAMPLE_SUFFIXES = (".example", ".sample", ".template")
 INSTRUCTION_FILES = {"CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"}
-INSTRUCTION_DIRS = (".claude/rules/", ".claude/learned/")
+INSTRUCTION_DIRS = (".claude/rules/", ".claude/learned/", ".claude/checks/")
 
 
 def _env_files(root: Path) -> List[Path]:

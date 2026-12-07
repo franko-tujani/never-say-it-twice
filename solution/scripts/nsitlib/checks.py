@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from .hookio import data_dir
 from .match import command_segments, glob_to_regex
+from .checkfiles import check_problems
 from .rules import Rule, _header_end, load_rules
 from .state import ProjectState, session_number
 
@@ -563,7 +564,7 @@ def housekeeping(root: Path, today: date) -> Optional[str]:
         ("Duplicates:", duplicates(root, rules)),
         ("Long:", long_claude_md(root)),
         ("Unused:", unused_rules(root, rules, today)),
-        ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable]),
+        ("Unreadable:", ["%s: header can't be read" % rel for rel in unreadable] + check_problems(root, rules)),
     ]
     lines = [NOTE_INTRO]
     for title, items in sections:

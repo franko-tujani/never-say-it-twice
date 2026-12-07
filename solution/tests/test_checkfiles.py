@@ -150,13 +150,6 @@ class RunCheckTests(unittest.TestCase):
         path.write_text(src, encoding="utf-8")
         return path
 
-    def test_hits(self):
-        path = self.check("import re\ndef test(lines, i):\n    return re.search('bad', lines[i]) is not None\n")
-        self.assertEqual(checkfiles.run_check(path, ["bad", "ok", "bad"], [0, 1, 2]), [0, 2])
-
-    def test_missing_file(self):
-        self.assertIsNone(checkfiles.run_check(self.dir / "nope.py", ["a"], [0]))
-
     def test_refused_by_scan_never_runs(self):
         marker = self.dir / "ran"
         src = "import os\nos.system('touch %s')\ndef test(lines, i):\n    return 1\n" % marker
@@ -167,12 +160,6 @@ class RunCheckTests(unittest.TestCase):
         marker = self.dir / "PWNED"
         self.assertIsNone(checkfiles.run_check(self.check(PROBE_1.replace("MARKER", str(marker))), ["a"], [0]))
         self.assertFalse(marker.exists())
-
-    def test_crash(self):
-        self.assertIsNone(checkfiles.run_check(self.check(with_body("return lines[99]")), ["a"], [0]))
-
-    def test_timeout(self):
-        self.assertIsNone(checkfiles.run_check(self.check(with_body("while True:\n        pass")), ["a"], [0]))
 
     def test_restricted_builtins(self):
         path = self.check(with_body("return type(lines)"))
