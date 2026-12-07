@@ -269,7 +269,7 @@ MAX_HOPS = 10
 def _path_history(root: Path) -> Optional[History]:
     """Paths git history shows as deleted or renamed away; None when git can't say."""
     log = _git(root, "-c", "core.quotepath=off", "log", "--diff-filter=DR", "-M",
-               "--name-status", "--pretty=format:%h", "HEAD")
+               "--relative", "--name-status", "--pretty=format:%h", "HEAD", "--")
     if log is None or log.returncode != 0:
         return None
     history: History = {}
@@ -287,8 +287,11 @@ def _path_history(root: Path) -> Optional[History]:
 
 def _last_event(history: History, claimed: str) -> Optional[Tuple[str, str, Optional[str], str]]:
     """(path, kind, new path, sha) of the newest event for a path equal to claimed or ending in /claimed."""
+    if claimed in history:
+        kind, new, sha = history[claimed]
+        return claimed, kind, new, sha
     for old, (kind, new, sha) in history.items():
-        if old == claimed or old.endswith("/" + claimed):
+        if old.endswith("/" + claimed):
             return old, kind, new, sha
     return None
 

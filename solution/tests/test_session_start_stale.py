@@ -94,6 +94,29 @@ class SessionStartStaleTest(unittest.TestCase):
         git(p, "commit", "-qm", "drop")
         self.assertRegex(start(self, p), r"`a.py` was deleted \(")
 
+    def test_project_in_a_subfolder_of_the_repo_uses_root_relative_paths(self):
+        top = make_project(self, {"pkg/app/src/old.py": "x", "pkg/app/src/keep.py": "x",
+                                  "pkg/other/gone.py": "x"})
+        app = top / "pkg" / "app"
+        (app / "CLAUDE.md").write_text("See `src/old.py` and `gone.py` and `src/keep.py`.\n")
+        git(top, "add", "-A")
+        git(top, "commit", "-qm", "notes")
+        git(top, "mv", "pkg/app/src/old.py", "pkg/app/src/new.py")
+        git(top, "rm", "-q", "pkg/other/gone.py")
+        git(top, "commit", "-qm", "changes")
+        text = start(self, app)
+        self.assertRegex(text, r"`src/old.py` moved to `src/new.py` \(")
+        self.assertNotIn("gone.py", text)
+
+    def test_deleted_then_added_again_is_present(self):
+        p = make_project(self, {"a.py": "x", "CLAUDE.md": "Entry is `a.py`.\n"})
+        git(p, "rm", "-q", "a.py")
+        git(p, "commit", "-qm", "drop")
+        (p / "a.py").write_text("x")
+        git(p, "add", "a.py")
+        git(p, "commit", "-qm", "back")
+        self.assertNotIn("Stale:", start(self, p))
+
     def test_present_file_is_not_reported(self):
         p = make_project(self, {"src/a.py": "x", "CLAUDE.md": "Entry is `src/a.py`.\n"})
         self.assertNotIn("Stale:", start(self, p))
