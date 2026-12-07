@@ -40,10 +40,15 @@ class RepeatedApprovalTest(unittest.TestCase):
         self.assertIsNone(self.prompt("yes"))
 
     def test_long_prompts_and_questions_never_count(self):
-        for text in ("yes please open the pull request now ok", "open it?"):
+        for text in ("yes please open the pull request now", "open it?"):
             with self.subTest(text=text):
                 self.assertIsNone(self.prompt(text))
                 self.assertIsNone(self.prompt(text))
+
+    def test_six_words_count_seven_do_not(self):
+        six = "yes please open the pull request"
+        self.assertIsNone(self.prompt(six))
+        self.assertEqual(self.prompt(six), nudge(six))
 
     def test_counts_are_per_session(self):
         self.assertIsNone(self.prompt("yes, open it", "s1"))
@@ -65,7 +70,9 @@ class RepeatedApprovalTest(unittest.TestCase):
 
     def test_both_nudges_join_with_blank_line(self):
         self.assertEqual(self.prompt("from now on, merge it"), DECISION)
-        self.assertEqual(self.prompt("from now on, merge it"), DECISION + "\n\n" + nudge("from now on, merge it"))
+        self.assertEqual(self.prompt("from now on, merge it"),
+                         DECISION + "\n\n" + nudge("from now on, merge it"))
+
 
 if __name__ == "__main__":
     unittest.main()
