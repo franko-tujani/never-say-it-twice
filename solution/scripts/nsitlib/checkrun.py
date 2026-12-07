@@ -4,6 +4,12 @@ import json
 import re
 import sys
 
+try:  # memory cap; macOS often refuses RLIMIT_AS, then the 2 s limit is all there is
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
+except Exception:
+    pass
+
 
 def only_re(name, *args, **kwargs):
     if name != "re":

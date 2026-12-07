@@ -12,6 +12,25 @@ from nsitlib import checkfiles
 GOOD = "import re\n\ndef test(lines, i):\n    return re.search(r'x', lines[i])\n"
 
 
+PROBE_1 = """import re
+
+def test(lines, i):
+    def gen():
+        yield g.gi_frame.f_back.f_back.f_globals
+    g = gen()
+    for glb in g:
+        glb["builtins"].open("MARKER", "w").write("x")
+        return True
+"""
+PROBE_2 = """import re
+
+def test(lines, i):
+    g = (g.gi_frame.f_back.f_back.f_globals for _ in lines)
+    for glb in g:
+        return glb["sys"].modules["os"].getcwd() != ""
+"""
+
+
 def with_body(body: str) -> str:
     return "import re\n\ndef test(lines, i):\n    " + body + "\n"
 
@@ -43,6 +62,17 @@ class ScanTests(unittest.TestCase):
 
     def test_format_string_attribute_access_refused(self):
         self.assertEqual(checkfiles.scan_check(with_body("return '{0.__class__}'.format(lines)")), "uses format")
+
+    def test_dunder_builtins_name_refused(self):
+        self.assertEqual(checkfiles.scan_check(with_body("return __builtins__")), "uses __builtins__")
+
+    def test_generator_frame_escape_refused(self):
+        for probe in (PROBE_1, PROBE_2):
+            self.assertRegex(checkfiles.scan_check(probe) or "", r"^uses (gi_frame|f_back|f_globals|write)")
+
+    def test_known_methods_allowed(self):
+        body = "return any(x.strip().startswith('a') for x in lines[i].split(',')) or {}.get('k')"
+        self.assertIsNone(checkfiles.scan_check(with_body(body)))
 
     def test_missing_test_function(self):
         self.assertEqual(checkfiles.scan_check("import re\n"), "has no test(lines, i)")
@@ -107,7 +137,9 @@ class CandidateTests(unittest.TestCase):
 
 class RunCheckTests(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
         patch = mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": str(self.dir / "data")})
         patch.start()
         self.addCleanup(patch.stop)
@@ -131,6 +163,11 @@ class RunCheckTests(unittest.TestCase):
         self.assertIsNone(checkfiles.run_check(self.check(src), ["a"], [0]))
         self.assertFalse(marker.exists())
 
+    def test_generator_escape_never_runs(self):
+        marker = self.dir / "PWNED"
+        self.assertIsNone(checkfiles.run_check(self.check(PROBE_1.replace("MARKER", str(marker))), ["a"], [0]))
+        self.assertFalse(marker.exists())
+
     def test_crash(self):
         self.assertIsNone(checkfiles.run_check(self.check(with_body("return lines[99]")), ["a"], [0]))
 
@@ -139,10 +176,6 @@ class RunCheckTests(unittest.TestCase):
 
     def test_restricted_builtins(self):
         path = self.check(with_body("return type(lines)"))
-        self.assertIsNone(checkfiles.run_check(path, ["a"], [0]))
-
-    def test_no_builtins_leak(self):
-        path = self.check(with_body("return __builtins__"))
         self.assertIsNone(checkfiles.run_check(path, ["a"], [0]))
 
 

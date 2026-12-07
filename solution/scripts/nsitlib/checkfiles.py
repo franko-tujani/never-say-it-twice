@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import difflib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +24,10 @@ RE_ATTRIBUTES = {
     "search", "match", "fullmatch", "compile", "findall", "finditer", "escape", "sub", "split",
     "I", "IGNORECASE", "M", "MULTILINE", "S", "DOTALL", "X", "VERBOSE",
 }
+# Attribute names a check may use on any value: the public methods of the types it can reach. Everything else
+# (gi_frame, f_back, f_globals ...) is refused, so no frame or function object can be walked to the real builtins.
+METHOD_TYPES = (str, list, dict, set, frozenset, tuple, type(re.compile("")), type(re.match("", "")))
+METHODS = {n for t in METHOD_TYPES for n in dir(t) if not n.startswith("_")} - {"format", "format_map"}
 COMMENT_STARTS = ("//", "#", "*", "/*", "--", "<!--")
 
 
@@ -41,12 +46,17 @@ def scan_check(source: str) -> Optional[str]:
         elif isinstance(node, ast.ImportFrom):
             return "imports something other than re"
         elif isinstance(node, ast.Attribute):
-            if node.attr.startswith("_") or node.attr in ("format", "format_map"):  # "{0.__x__}" reads attributes
-                return "uses " + node.attr
-            if isinstance(node.value, ast.Name) and node.value.id == "re":
-                if node.attr not in RE_ATTRIBUTES:
-                    return "uses re." + node.attr
-                re_uses.add(id(node.value))
+            chain = []  # a.b.c: judge b before c, so the first offence in the chain is the one named
+            while isinstance(node, ast.Attribute):
+                chain.insert(0, node)
+                node = node.value
+            for attr in chain:
+                if isinstance(attr.value, ast.Name) and attr.value.id == "re":
+                    if attr.attr not in RE_ATTRIBUTES:
+                        return "uses re." + attr.attr
+                    re_uses.add(id(attr.value))
+                elif attr.attr not in METHODS:
+                    return "uses " + attr.attr
         elif isinstance(node, ast.Name):
             if node.id in FORBIDDEN_NAMES or node.id.startswith("__"):
                 return "uses " + node.id
@@ -110,6 +120,8 @@ def candidate_lines(lines: List[str], indexes: List[int], slug: str) -> List[int
 
 def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[List[int]]:
     """Hit indexes, or None when the check can't be used (missing, refused, crash, bad output, timeout)."""
+    if not check.is_file():
+        return None
     try:
         source = check.read_text(encoding="utf-8")
         if scan_check(source) is not None:
@@ -125,8 +137,6 @@ def run_check(check: Path, lines: List[str], indexes: List[int]) -> Optional[Lis
         if not isinstance(hits, list) or not all(type(h) is int and h in indexes for h in hits):
             raise ValueError("check returned unusable hits")
         return hits
-    except FileNotFoundError:
-        return None
     except Exception as exc:
         hookio.log_error(exc, "check:" + check.name)
         return None
