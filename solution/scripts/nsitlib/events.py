@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -288,51 +289,36 @@ NUDGE = ("nsit: this message may state a decision, correction or reason. "
          "If it does, follow the remember skill.")
 
 
-ACTION_WORDS = {"open", "merge", "push", "commit", "deploy", "release", "publish", "ship", "run", "apply",
-                "create", "delete", "install", "update"}
-AFFIRMATIONS = {"yes", "yep", "yeah", "ok", "okay", "sure", "please"}
-FILLER_WORDS = AFFIRMATIONS | {"go", "ahead", "just", "it", "them", "that", "this", "and", "now", "do"}
-# contractions appear without their apostrophe, which the normalising strips
-REFUSAL_WORDS = {"no", "not", "never", "stop", "wait", "cancel", "nope", "nah", "cannot",
-                 "wont", "cant", "dont", "doesnt", "didnt", "isnt", "wasnt", "arent",
-                 "shouldnt", "wouldnt", "couldnt", "havent", "hasnt"}
-MAX_APPROVAL_WORDS = 8
+MIN_REPLY_WORDS = 2
+MAX_REPLY_WORDS = 6
 APPROVALS_FOR_NUDGE = 2
 
 
-def approval_key(prompt: str) -> Optional[str]:
-    """The action words of a short approval ("yes, open it" -> "open"), or None when it is not one.
+def short_reply_key(prompt: str) -> Optional[str]:
+    """A hash of a short reply, ignoring case and punctuation; None when it is not short or is a question.
 
-    Only action words are kept, so nothing else from the prompt is stored or shown."""
+    Claude, not code, judges whether the repeated replies were approvals."""
     if prompt.rstrip().endswith("?"):
         return None
-    text = prompt.lower().replace("from now on", " ").replace("\u2019", "'")
-    words = re.sub(r"[^\w\s]", "", text).split()
-    if len(words) > MAX_APPROVAL_WORDS or REFUSAL_WORDS.intersection(words):
+    words = re.sub(r"[^\w\s]", "", prompt.lower()).split()
+    if not MIN_REPLY_WORDS <= len(words) <= MAX_REPLY_WORDS:
         return None
-    actions = list(dict.fromkeys(w for w in words if w in ACTION_WORDS))
-    if not actions:
-        return None
-    # it must read as an approval: an affirmation, or hardly anything besides filler and the action
-    affirmed = AFFIRMATIONS.intersection(words) or "go ahead" in " ".join(words)
-    if not affirmed and len([w for w in words if w not in FILLER_WORDS]) > 2:
-        return None
-    return " ".join(actions)
+    return hashlib.sha256(" ".join(words).encode("utf-8")).hexdigest()[:16]
 
 
 def _repeated_approval(prompt: str, session_id: object) -> Optional[str]:
-    """Count this approval in the session; a nudge the second time, once per action."""
-    key = approval_key(prompt)
+    """Count identical short replies in the session; a nudge the second time, once per reply."""
+    key = short_reply_key(prompt)
     if key is None:
         return None
     state = SessionState.load(data_dir(), session_id)
     state.approvals[key] = state.approvals.get(key, 0) + 1
     note = None
-    if state.approvals[key] >= APPROVALS_FOR_NUDGE and "approve:" + key not in state.shown:
-        state.shown.add("approve:" + key)
-        note = ('nsit: the person has now approved "%s" twice this session. If it is the same kind of action '
-                'each time, propose keeping it as a rule so they don\'t have to say it again (remember skill).'
-                % key)
+    if state.approvals[key] >= APPROVALS_FOR_NUDGE and "reply:" + key not in state.shown:
+        state.shown.add("reply:" + key)
+        note = ('nsit: the person sent the same short reply twice this session ("%s"). If both times it '
+                'approved the same kind of action, propose keeping that as a rule (remember skill).'
+                % prompt.strip())
     state.save()
     return note
 

@@ -50,7 +50,7 @@ class SessionState:
         self.path = path
         self.shown = shown
         self.failures = failures
-        self.approvals = approvals  # action key -> how often the person approved it
+        self.approvals = approvals  # short-reply hash -> how often the person sent it
 
     @classmethod
     def load(cls, data: Path, session_id: str) -> "SessionState":
