@@ -1,6 +1,6 @@
 ---
 name: remember
-description: Use when the person states a decision, a correction, a reason why something is done a certain way, or a temporary constraint worth keeping for later sessions, or when an nsit hook message points at a failure or a broken rule.
+description: Use when the person states a decision, a correction, a reason why something is done a certain way, or a temporary constraint worth keeping for later sessions, when a command turned out to be the wrong one for this project and another one worked, or when an nsit hook message points at a failure or a broken rule.
 ---
 
 # Remember
@@ -152,14 +152,24 @@ in `CLAUDE.md`**, edit that line in place ("Use pnpm, not npm. (Franko, 2026-12-
 pnpm)") instead of creating a rule that contradicts it. Likewise, a new rule that overlaps an existing
 rule file updates that file. `CLAUDE.md` is otherwise left to its owner.
 
+## When a command was the wrong one for this project
+
+A command didn't work here and another one did (`make test` is retired, `make unit` works). This applies
+when an nsit message says so ("earlier `X` failed and `Y` worked", "`X` keeps failing") and equally when
+you see it yourself with no message: a piped command (`make test 2>&1 | tail`) hides its exit code from
+the hooks, so don't wait for one.
+
+Only when the failure was the wrong command or tool for this project, not a real test failure, a typo or
+a flaky run (step 1). Find out how the project does it (package.json scripts, Makefile, README), then
+propose a rule scoped to the command that failed, for example `commands: ["npm test*"]` and
+`breaks-if: { run: ["npm test*"] }` with "Run `npm run test:unit`, not `npm test`." The why comes from
+what you found, never from pasted error output. Finish what the person asked first; the proposal is the
+last line of that reply.
+
 ## When an nsit message points at something
 
-- **"earlier `X` failed and `Y` worked"** or **"`X` keeps failing"**: only when the failure was the
-  wrong command or tool for this project, not a real test failure, a typo or a flaky run (step 1). Find
-  out how the project does it (package.json scripts, Makefile, README), then propose a rule scoped to the
-  command that failed, for example `commands: ["npm test*"]` and `breaks-if: { run: ["npm test*"] }`
-  with "Run `npm run test:unit`, not `npm test`." The why comes from what you found, never from pasted
-  error output.
+- **"earlier `X` failed and `Y` worked"** or **"`X` keeps failing"**: see "When a command was the wrong
+  one for this project".
 - **"the person sent the same short reply twice this session"**: act only if both were approvals of the
   same kind of action (not a refusal, not an answer to a question). Then propose one rule for the
   standing approval. Make it global (`.claude/rules/`, no `paths`, no `commands`): it decides whether to
