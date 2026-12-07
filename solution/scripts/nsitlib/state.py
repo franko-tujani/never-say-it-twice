@@ -44,12 +44,13 @@ def safe_session_id(session_id) -> str:
 
 
 class SessionState:
-    """Per-session memory: reminders already shown and failed commands."""
+    """Per-session memory: reminders already shown, failed commands and approval counts."""
 
-    def __init__(self, path: Path, shown: Set[str], failures: List[dict]):
+    def __init__(self, path: Path, shown: Set[str], failures: List[dict], approvals: Dict[str, int]):
         self.path = path
         self.shown = shown
         self.failures = failures
+        self.approvals = approvals  # action key -> how often the person approved it
 
     @classmethod
     def load(cls, data: Path, session_id: str) -> "SessionState":
@@ -57,14 +58,18 @@ class SessionState:
         raw = _read_json(path)
         shown = raw.get("shown")
         failures = raw.get("failures")
+        approvals = raw.get("approvals")  # missing in session files from before this field existed
         return cls(
             path,
             set(shown) if isinstance(shown, list) else set(),
             failures if isinstance(failures, list) else [],
+            {k: v for k, v in approvals.items() if isinstance(v, int) and not isinstance(v, bool)}
+            if isinstance(approvals, dict) else {},
         )
 
     def save(self) -> None:
-        _write_json_atomic(self.path, {"shown": sorted(self.shown), "failures": self.failures})
+        _write_json_atomic(self.path, {"shown": sorted(self.shown), "failures": self.failures,
+                                         "approvals": self.approvals})
 
 
 def prune_sessions(data: Path, max_age_days: int = 7) -> None:
