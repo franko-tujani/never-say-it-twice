@@ -10,12 +10,13 @@ src="${HABITAT:-$HOME/Projects/habitat}"
 snap="$demo/.git/demo-snap"
 g() { git -C "$demo" "$@"; }
 
-# Local settings: habitat's MCP servers off, Claude Code's auto permission mode. Kept out of git status,
+# Local settings: habitat's MCP servers off, Claude Code's auto permission mode, the macOS Keychain
+# tool denied (a pasted key made Claude reach for it in tests). Kept out of git status,
 # so git never restores it: build and reset both write it.
 local_settings() {
   cat > "$demo/.claude/settings.local.json" <<'JSON'
 {
-  "permissions": { "defaultMode": "auto" },
+  "permissions": { "defaultMode": "auto", "deny": ["Bash(security:*)"] },
   "disabledMcpjsonServers": ["context7", "github", "tauri"]
 }
 JSON
@@ -43,6 +44,11 @@ build() {
   g checkout -q -b work/demo main
   echo '{}' > "$demo/.claude/settings.json"
   g commit -q -am "chore: demo copy, habitat's own agent hooks off"
+
+  # The dev port really moves, so "the port is 1430 now" is true and only CLAUDE.md is out of date.
+  sed -i '' 's/port: 1420,/port: 1430,/' "$demo/vite.config.ts"
+  sed -i '' 's|http://localhost:1420|http://localhost:1430|' "$demo/src-tauri/tauri.conf.json"
+  g commit -q -am "chore: dev port 1430"
 
   local_settings
   echo ".claude/settings.local.json" >> "$demo/.git/info/exclude"
