@@ -42,11 +42,24 @@ class RemindersTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return out
 
-    def test_reminder_on_matching_command(self):
-        out = self.bash("npm run e2e -- --grep cart")
-        text = out["hookSpecificOutput"]["additionalContext"]
+    def test_a_learned_rule_holds_its_command_once(self):
+        # Claude Code never loads .claude/learned/, and context added to a command arrives with the command
+        # already running: so the first matching command is held, with the rule, and the retry goes through
+        out = self.bash("npm run e2e -- --grep cart")["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        text = out["permissionDecisionReason"]
+        self.assertIn("before this command", text)
         self.assertIn(E2E_PATH, text)
         self.assertIn("Run e2e tests headless.", text)
+        self.assertIn("run the command again", text)
+        self.assertIsNone(self.bash("npm run e2e -- --grep cart --headless"))
+
+    def test_a_loaded_rule_only_adds_its_reminder(self):
+        (self.project / ".claude/rules/lockfile.md").write_text(
+            "---\ncommands: [\"npm ci*\"]\n---\nCommit the lockfile with it.\n", encoding="utf-8")
+        out = self.bash("npm ci")["hookSpecificOutput"]
+        self.assertNotIn("permissionDecision", out)
+        self.assertIn("Commit the lockfile with it.", out["additionalContext"])
 
     def test_reminder_once_per_session(self):
         self.assertIsNotNone(self.bash("npm run e2e"))
@@ -58,7 +71,7 @@ class RemindersTest(unittest.TestCase):
 
     def test_until_when_is_shown(self):
         out = self.bash("curl https://x/legacy/items")
-        self.assertIn("holds until: the new API ships", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("holds until: the new API ships", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_denied_command_keeps_reminder_for_later(self):
         out = self.bash("npm install")

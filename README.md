@@ -9,8 +9,8 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Job | How |
 |---|---|
 | Remember what was agreed, and why | When you state a decision in passing, Claude proposes it as a rule in one line; on your typed yes it writes a rule file with `said-by`, `said-on` and a `Why:` line. If you send the same short reply (2 to 6 words) twice in a session ("yes, open it"), Claude decides whether it was an approval and proposes keeping it as a rule. |
-| Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). Each session start lists rules that ended and lines or rules that point at files, scripts or make targets that no longer exist. |
-| Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin shows them just before a matching Bash command, once per session. |
+| Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). A rule that has ended stops blocking, counting and reminding at once. Each session start lists rules that ended and lines or rules that point at files, folders, scripts or make targets that no longer exist. |
+| Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin holds the first matching Bash command of a session and shows the rule, so it arrives before the command runs, not with it. |
 | Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. The rule is global, so the next session knows the command before it picks one. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
 | Stop a rule being broken again | A rule with `breaks-if:` counts its breaks, and a correction from you counts one too. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
@@ -78,9 +78,9 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
 
 - **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/` (a how-to rule from a failed command is global instead); neither → `.claude/rules/` with no `paths`, loaded in every session.
 - `paths` is the only field Claude Code reads; the rest are the plugin's own. `paths` is written as a block list, the form Claude Code documents for rule files.
-- `commands`: globs on Bash commands. Before a matching command the rule's text and why are added to Claude's context, once per session. Moments are written as commands ("before committing" → `git commit*`). Compound and env-prefixed commands (`cd web && npm test`, `CI=1 npm test`) match on the inner command.
-- `breaks-if`: `{ run: [globs], edit: [globs], check: "<slug>.py" }`. Optional; some rules can't be checked by a script. `check` names a file in `.claude/checks/` and needs `edit`. `backed-by` is the project file that holds a team rule's check.
-- `until`: `{ date: YYYY-MM-DD }`, `{ merged: <branch> }` (merged into the default branch, or no local or remote-tracking ref left; no fetch), `{ exists: <path> }`, `{ gone: <path> }`, or `{ when: "<free text>" }` (shown with the reminder so Claude can ask).
+- `commands`: globs on Bash commands. A matching command gets the rule's text and why, once per session: a rule in `.claude/learned/` holds the command once (a deny that says so, and the retry runs); a rule in `.claude/rules/`, which Claude Code has already loaded, only adds its text. Moments are written as commands ("before committing" → `git commit*`). A command matches as it really runs: inside `cd web && …`, after `CI=1`, `env`, `sudo`, `time`, `timeout 60`, in `( … )` or `bash -c "…"`, by an absolute path, or as `git -C dir commit`. Heredoc bodies and comments are text, not commands.
+- `breaks-if`: `{ run: [globs], edit: [globs], check: "<slug>.py" }`. Optional; some rules can't be checked by a script. An `edit` glob with no wildcard, or ending in `/`, covers the folder (`src/checkout` freezes what is under it); on macOS letter case is ignored. `check` names a file in `.claude/checks/` and needs `edit`. `backed-by` is the project file that holds a team rule's check.
+- `until`: `{ date: YYYY-MM-DD }`, `{ merged: <branch> }` (merged into the default branch, squash-merged so that every file it changed reads the same there, or no local or remote-tracking ref left; no fetch), `{ exists: <path> }`, `{ gone: <path> }`, or `{ when: "<free text>" }` (shown with the reminder so Claude can ask).
 - `said-by` comes from `git config user.name`, else "the user". The body is the rule, then `Why:`, about five lines at most.
 - The header parser reads scalars, flow lists, one-level flow maps and block lists. A file it can't read is skipped and reported at session start, never fatal.
 
@@ -92,7 +92,7 @@ All in `solution/hooks/hooks.json`; each runs `python3 "${CLAUDE_PLUGIN_ROOT}/sc
 |---|---|
 | SessionStart | Prunes session files older than 7 days. Counts the session for **Unused** when it is new or cleared (not a resume or a compaction). Scans `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/` and `.claude/learned/`, and adds a "nsit housekeeping" note listing **Ended**, **Stale** (a command in `CLAUDE.md` naming a missing script or make target, or a backticked path in `CLAUDE.md` or a rule that git history shows was moved or deleted, never one that was never a repo file), **Duplicates**, **Long**, **Unused** and **Unreadable** items, only when there are any, asking Claude to bring them as one proposal and change nothing without a yes. Always adds one line saying nsit is on and pointing at the `remember` skill and `/nsit:rules`. |
 | UserPromptSubmit | A word check on your message ("don't", "never", "always", "instead", "from now on", "until", "because", "remember", ...). On a hit it adds: "nsit: this message may state a decision, correction or reason. If it does, follow the remember skill." Also counts identical short replies per session (hash only, no text stored); the second time, it adds a nudge to propose keeping it as a rule, once per reply. |
-| PreToolUse (Bash, Edit, Write, MultiEdit, NotebookEdit) | **Secret guard:** denies a write that would put a secret into an instruction file (see Secrets). **Block:** denies an action that breaks a rule with `block: true`, or adds a line its check file flags (the deny names the line, "(line N)"). **Reminder:** adds a `commands` rule's text and why before a matching Bash command, once per session per rule. A block or a reminder records a use of the rule. |
+| PreToolUse (Bash, Edit, Write, MultiEdit, NotebookEdit) | **Secret guard:** denies a write that would put a secret into an instruction file (see Secrets). **Block:** denies an action that breaks a rule with `block: true`, or adds a line its check file flags (the deny names the line, "(line N)"). **Reminder:** once per session per rule, a matching Bash command gets the `commands` rule's text and why. For a rule in `.claude/learned/` the command is held once ("nsit: before this command, a project rule applies …") and runs when repeated; for a rule in `.claude/rules/` the text is only added. A rule whose `until` is met does none of this. A block or a reminder records a use of the rule. |
 | PostToolUse (same tools) | **Break:** an action that matched an unblocked rule's `breaks-if` (or an added line its check file flags, with "(line N)") raises its `broken` count and says "nsit: this broke rule <slug> (<text>). Undo it if it wasn't asked for."; at 2 or more it adds "Propose to the person turning this rule into a block (one-word yes)." **Fixed after failure:** "nsit: an earlier `<task>` command failed and `<this>` worked. If that's how this project works, propose a rule (remember skill)." Once per failure. When the same command works again, its cross-session failure count is cleared. |
 | PostToolUseFailure (same tools) | Notes the failed Bash command as a hash of its fingerprint; its words and its error output are not kept. On the second failure of the same command in a session: "nsit: `<command>` keeps failing. Find out how this project does it, then propose a rule (remember skill)." When the command has failed in 3 sessions and no rule covers it, instead, once: "nsit: `<fingerprint>` has failed in <n> sessions. Find out how the project does it, then propose a rule (remember skill)." |
 | InstructionsLoaded | When Claude Code loads a `.claude/rules/` file, records a use of that rule for **Unused**. Adds nothing to the context. |
@@ -103,14 +103,16 @@ The judgement lives in the `remember` skill (`solution/skills/remember/SKILL.md`
 
 ## Blocks, and how to lift one
 
-A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash commands that write to a frozen path: output redirects, `tee`, `sed -i` and `perl -i`, `rm`, `mv`, `cp`, `install`, `ln`, `truncate`, `touch` and `chmod`. The deny message starts "nsit: this breaks a project rule.", shows the rule's text and its Why line, and ends "To lift it, the person edits or deletes <rule file>." (a command-only rule lives in `.claude/learned/`). Known limit: a block sees the edit tools and the listed shell write forms only; an interpreter one-liner, a build script or a git checkout can still change a frozen file. To lift it, set `block: false` in that rule file, or delete the file. Edits under `.claude/` never count as breaks, so lifting a block can't trip one.
+A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash commands that write to a frozen path: output redirects, `tee`, `sed -i` and `perl -i`, `rm`, `mv`, `git rm`, `git mv`, the destination of `cp`, `install` and `ln`, `truncate`, `touch` and `chmod`. Reading or copying from a frozen file is not a break. The deny message starts "nsit: this breaks a project rule.", shows the rule's text and its Why line, and ends "To lift it, the person edits or deletes <rule file>." (a command-only rule lives in `.claude/learned/`). Known limit: a block sees the edit tools and the listed shell write forms only; an interpreter one-liner, a build script or a git checkout can still change a frozen file. To lift it, set `block: false` in that rule file, or delete the file. Edits under `.claude/` never count as breaks, so lifting a block can't trip one.
 
 ## Secrets
 
 - **The guard.** A Write, Edit or MultiEdit, or a Bash command writing with one of the shell forms above, to `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/**`, `.claude/learned/**` or `.claude/checks/**` is denied ("nsit: remove the secret value (<what was found>); describe where it lives instead.") when the new text (or the command) holds:
   - a token pattern from the kit's `./check` (API keys, GitHub and npm tokens, AWS key ids, Slack tokens, private key headers, URLs carrying a user and password, bearer tokens);
   - an exact value of 8 or more characters from the project's `.env` files (the root and its immediate subfolders; `.example`, `.sample` and `.template` files are skipped);
-  - a secret-looking assignment: an UPPERCASE name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value of 8 or more characters that isn't a number (so `AUTH_MODE=mock` is fine);
+  - a token shape of Stripe, Google, GitLab or Vault, or a JWT;
+  - a secret-looking assignment: an UPPERCASE name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value of 8 or more characters that isn't a number or a path (so `AUTH_MODE=mock` and `SSH_AUTH_SOCK=/run/…` are fine), or a name with password, secret, token, api key or credential in any case and any of `=`, `:`, JSON or YAML spelling, set to 8 or more characters holding both letters and digits;
+  - for a Bash command, a word that is an `.env` file (`cat .env >> CLAUDE.md`), since its values would be copied without appearing in the command;
   - a value after `--password`, `--token`, `--secret` or `--api-key`.
 
   The deny message names the kind of finding, never the value.
@@ -119,7 +121,7 @@ A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash comma
 
 ## No network calls
 
-No script opens a network connection or calls a model. The only outside program run is `git`, locally (`ls-files`, `for-each-ref`, `merge-base`, `symbolic-ref`, `rev-parse`), with a 2-second timeout and no fetch.
+No script opens a network connection or calls a model. The only outside program run is `git`, locally and read-only (`ls-files`, `for-each-ref`, `merge-base`, `symbolic-ref`, `rev-parse`, `log`, `diff`), with a 2-second timeout and no fetch.
 
 ## In this repo
 
@@ -145,7 +147,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-202 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
+244 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
 
 ## More
 

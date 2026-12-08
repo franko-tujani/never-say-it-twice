@@ -159,6 +159,15 @@ def _reminder(rule: Rule) -> str:
     return text
 
 
+def _held_reason(texts: List[str]) -> str:
+    """The deny that holds a command once, for a rule in .claude/learned/. Claude Code never loads that
+    folder, and context added to a tool call arrives with the command already running, too late for
+    "run the linter before committing". The rule is marked shown, so the same command then runs."""
+    return ("nsit: before this command, a project rule applies (shown once per session).\n%s\n"
+            "Do what it asks first. If that is done, or the person asked for it this way, "
+            "run the command again." % "\n\n".join(texts))
+
+
 def _command_reminders(payload: dict, root: Path) -> List[Rule]:
     """Rules scoped to this Bash command that this session has not been reminded of yet."""
     tool_input = payload.get("tool_input")
@@ -253,7 +262,11 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
     if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
-            contexts += [_reminder(r) for r in reminders]
+            texts = [_reminder(r) for r in reminders]
+            if any(r.rel.startswith(".claude/learned/") for r in reminders):
+                deny_reason = _held_reason(texts)
+            else:
+                contexts += texts
             _bookkeep(lambda: _mark_shown(payload, reminders), "reminder shown")
             _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders]),
                       "reminder hit")

@@ -31,6 +31,9 @@ nudge; the judgement is yours. Nothing is written without the person's typed yes
      `edit` or `run`. A rule about text in a file ("no `console.log` in the state code") gets none yet:
      an `edit` glob alone would count every edit there as a break.
    - an end condition, if the person gave one: `until`
+   - a file outside the project (`~/.config/...`, a path the repo only manages): the hooks see edits
+     inside the project only, so give it no `paths` and no `breaks-if`, and say in the proposal that it
+     can be remembered but not counted or blocked.
 
    3a. **No check yet.** A new rule is the rule file only: no check file, no entry in the project's
    tooling, no `backed-by`. A check comes when the rule has been broken twice (see "Blocks"), or now if
@@ -78,10 +81,11 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
     that really is global.
 - `paths` is the only field Claude Code reads. Every other field is the plugin's own, and Claude Code
   ignores it. Write `paths` as a block list, one `  - "glob"` line per glob, as above.
-- `commands`: glob patterns on Bash commands. Before a matching command runs, the plugin adds the rule's
-  text and why to Claude's context, once per session per rule. Moments are written as commands, for
-  example "before committing" → `commands: ["git commit*"]`. A rule in `.claude/rules/` can also carry
-  `commands`; then the reminder adds to what's loaded by path.
+- `commands`: glob patterns on Bash commands. Once per session per rule, a matching command gets the
+  rule's text and why. A rule in `.claude/learned/` holds that command once, so the rule arrives before
+  it runs; the same command then goes through. Moments are written as commands, for example "before
+  committing" → `commands: ["git commit*"]`. A rule in `.claude/rules/` can also carry `commands`; then
+  the reminder only adds to what's loaded by path.
 - `breaks-if`: the action that breaks the rule, as `{ run: [globs], edit: [globs], check: "<slug>.py" }`
   (`edit` covers Edit and Write; `check` names a file under `.claude/checks/` and needs `edit`).
   Optional: some rules (say, "explain the why in commit messages") have no checkable action and can only
@@ -203,6 +207,9 @@ pasted error output. Finish what the person asked first; the proposal is the las
   updated. If they did ask for it, the rule may be out of date: read the rule file, then ask once
   whether it still holds (step 2).
 - **"Propose to the person turning this rule into a block"**: see "Blocks".
+- **"before this command, a project rule applies"** (a command held once): this is a rule from
+  `.claude/learned/` reaching you at its moment. Do what it asks, then run the command again; it is
+  held once per session, not blocked. If the person asked for it this way, just run it again.
 - **"this breaks a project rule"** (a denied action): the rule is blocked. Don't route around it with
   another tool, for example writing the file through Bash. Tell the person, with the way to lift it.
 
