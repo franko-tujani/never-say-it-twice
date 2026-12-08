@@ -11,7 +11,7 @@ from .checks import ended, housekeeping, today
 from .hookio import context, data_dir, deny, log_error
 from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
-from .secrets import find_secret, is_instruction_file, scrub
+from .secrets import find_secret, is_instruction_file, names_env_file, scrub
 from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
                     safe_session_id, task_word, text_key)
 
@@ -214,6 +214,8 @@ def _secret_in_instruction_file(payload: dict, root: Path) -> Optional[str]:
         if not any(is_instruction_file(rel) for rel in bash_written_paths(command, root, cwd_path)):
             return None
         label = find_secret(command, root)
+        if label is None and names_env_file(command):
+            label = "the contents of an .env file"
         return _secret_reason(label) if label else None
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or not is_instruction_file(rel):

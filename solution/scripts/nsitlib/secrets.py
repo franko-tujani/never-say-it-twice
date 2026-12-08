@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import shlex
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -11,6 +13,13 @@ PATTERN = re.compile(
     r"|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"
     r"|[Bb]earer [A-Za-z0-9._~+/-]{20,}"
+)
+
+# Token shapes of vendors the kit's list does not have: Stripe, a JWT, Google, GitLab, Vault.
+MORE_TOKENS = re.compile(
+    r"sk_(?:live|test)_[A-Za-z0-9]{16,}"
+    r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+    r"|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|hvs\.[A-Za-z0-9_-]{20,}"
 )
 
 # A value that only points at a secret ($VAR, ${VAR}, <placeholder>, or an already scrubbed one) is not one.
@@ -25,10 +34,30 @@ ASSIGNMENT = re.compile(SECRET_NAME + NOT_A_REFERENCE + VALUE, re.IGNORECASE)
 
 # The guard's narrower form, so rule files can mention flags like AUTH_MODE=mock or author=name:
 # an UPPERCASE name and a value of 8 or more characters that is not a number.
+# A value that is a path (`~/.config/...`, `/run/...`, `./keys`) says where a secret lives; it is not one.
+NOT_A_POINTER = r"(?![\"']?(?:[$<~/]|\./|\[secret\]))"
 GUARD_ASSIGNMENT = re.compile(
-    SECRET_NAME + NOT_A_REFERENCE + r"(?![\"']?[\d.]+[\"']?(?!\S))"
+    SECRET_NAME + NOT_A_POINTER + r"(?![\"']?[\d.]+[\"']?(?!\S))"
     + r"(?P<value>\"[^\"]{8,}\"?|'[^']{8,}'?|\S{8,})"
 )
+
+# The same in the spellings of JSON, YAML and TOML: "apiKey": "...", db_password: ..., password = "...".
+LOOSE_ASSIGNMENT = re.compile(
+    r"[\"']?\b[A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_-]*[\"']?"
+    r"\s*[:=]\s*[\"']?(?P<value>[^\s\"',;`]{8,})", re.IGNORECASE)
+REFERS_ELSEWHERE = re.compile(r"env|[(){}]", re.IGNORECASE)
+
+
+def _loose_secret(text: str) -> bool:
+    """A lowercase-style assignment whose value reads like a secret: letters and digits, not a pointer."""
+    for match in LOOSE_ASSIGNMENT.finditer(text):
+        value = match.group("value")
+        if value[0] in "$<~/[" or value.startswith("./") or REFERS_ELSEWHERE.search(value):
+            continue
+        if any(c.isdigit() for c in value) and any(c.isalpha() for c in value):
+            return True
+    return False
+
 
 # --password/--token/--secret/--api-key as "=value" or " value".
 PASSWORD_FLAG = re.compile(r"--(?:password|token|secret|api-key)(?:=|\s+)" + NOT_A_REFERENCE + VALUE)
@@ -53,12 +82,13 @@ MENTIONS_SECRET = re.compile(r"\bsecrets?\b", re.IGNORECASE)
 # The guard's shapes. Order matters for the label: the first shape that matches names the finding.
 SHAPES: List[Tuple[str, "re.Pattern[str]"]] = [
     ("a token pattern", PATTERN),
+    ("a token pattern", MORE_TOKENS),
     ("a secret-looking assignment", GUARD_ASSIGNMENT),
     ("a password flag", PASSWORD_FLAG),
 ]
 
 # Scrub masks more than the guard denies: a stored command may only lose detail.
-SCRUB_SHAPES = [PATTERN, ASSIGNMENT, PASSWORD_FLAG, ATTACHED_P, USER_PASSWORD, SECRET_HEADER, SSHPASS]
+SCRUB_SHAPES = [PATTERN, MORE_TOKENS, ASSIGNMENT, PASSWORD_FLAG, ATTACHED_P, USER_PASSWORD, SECRET_HEADER, SSHPASS]
 
 MASK = "[secret]"
 MIN_ENV_VALUE = 8
@@ -124,6 +154,8 @@ def find_secret(text: str, root: Path) -> Optional[str]:
     for label, shape in SHAPES:
         if shape.search(text):
             return label
+    if _loose_secret(text):
+        return "a secret-looking assignment"
     for name, values in _env_values_by_file(root).items():
         if any(value in text for value in values):
             return "a value from " + name
@@ -148,5 +180,24 @@ def scrub(text: str, root: Path) -> str:
     return text
 
 
+ENV_FILE_WORD = re.compile(r"(?:^|/)\.env(?:\.[\w.-]+)?$")
+
+
+def names_env_file(command: str) -> bool:
+    """True when a word of the command is an .env file (not an example one): its values could be copied
+    without ever appearing in the command."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    return any(ENV_FILE_WORD.search(w) and not w.endswith(EXAMPLE_SUFFIXES) for w in words)
+
+
+_LOWER_FILES = {f.lower() for f in INSTRUCTION_FILES}
+
+
 def is_instruction_file(rel: str) -> bool:
+    if sys.platform == "darwin":  # the default macOS disk ignores letter case: claude.md is CLAUDE.md
+        rel = rel.lower()
+        return rel in _LOWER_FILES or rel.startswith(INSTRUCTION_DIRS)
     return rel in INSTRUCTION_FILES or rel.startswith(INSTRUCTION_DIRS)

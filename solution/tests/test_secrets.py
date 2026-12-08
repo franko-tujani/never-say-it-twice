@@ -12,6 +12,7 @@ MATCHED = [
     "Bearer " + "x" * 24,
     "postgres" + "://" + "u" + ":" + "pw" + "@host/db",
     "DB_" + "PASSWORD=" + "hunter2x",
+    "db_" + "password=" + "hunter2x",  # lowercase too, when the value has letters and digits
     "export API_" + "KEY=" + "abc" + "12345xyz",
     "curl --" + "token " + "abc",
     "login --" + "password=" + "abc",
@@ -35,7 +36,6 @@ UNMATCHED = [
     "author=" + "franko",
     "primary_" + "key=" + "id",
     "monkey=" + "banana",
-    "db_" + "password=" + "hunter2x",
     "API_" + "KEY=" + "abc",
     "TIMEOUT_" + "TOKEN=" + "123456789",
 ]
