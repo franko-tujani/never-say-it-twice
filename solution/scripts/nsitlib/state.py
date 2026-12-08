@@ -133,7 +133,7 @@ def prune_sessions(data: Path, max_age_days: int = 7) -> None:
 
 
 # A second word that only says "run what follows": the third word names the command.
-RUNNER_WORDS = {"run", "exec", "x", "dlx", "-m"}
+RUNNER_WORDS = {"run", "exec", "x", "dlx", "-m", "flake"}
 
 
 def fingerprint(command: str) -> str:

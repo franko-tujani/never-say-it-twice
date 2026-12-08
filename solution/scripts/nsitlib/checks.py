@@ -75,9 +75,28 @@ def _merged_reason(root: Path, branch: str) -> Optional[str]:
         target = "refs/remotes/origin/" + default
     # a local branch decides alone; otherwise any remote-tracking copy that is merged counts
     candidates = ["refs/heads/" + branch] if "refs/heads/" + branch in refs else refs
-    if any(_is_ancestor(root, ref, target) for ref in candidates):
+    if any(_is_ancestor(root, ref, target) or _squashed_into(root, ref, target) for ref in candidates):
         return "branch %s is merged" % branch
     return None
+
+
+MAX_SQUASH_FILES = 200
+
+
+def _squashed_into(root: Path, ref: str, target: str) -> bool:
+    """True when every file the branch changed reads the same on the target: a squash merge leaves the
+    branch unmerged in git's eyes though its work is all there."""
+    base = _git(root, "merge-base", ref, target)
+    if base is None or base.returncode != 0 or not base.stdout.strip():
+        return False
+    changed = _git(root, "-c", "core.quotepath=off", "diff", "--name-only", "-z", base.stdout.strip(), ref, "--")
+    if changed is None or changed.returncode != 0:
+        return False
+    files = [f for f in changed.stdout.split("\0") if f]
+    if not files or len(files) > MAX_SQUASH_FILES:
+        return False
+    same = _git(root, "diff", "--quiet", target, ref, "--", *files)
+    return same is not None and same.returncode == 0
 
 
 def _date_reason(value: object, today: date) -> Optional[str]:
@@ -118,15 +137,23 @@ def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
 MAX_WALKED_FILES = 20000
 NODE_MANAGERS = ("npm", "pnpm", "yarn", "bun")
 NODE_SHORTCUTS = ("test", "start", "build")
+# The package managers' own subcommands: `pnpm outdated` runs no script.
 NODE_BUILTINS = {"install", "add", "remove", "i", "ci", "exec", "dlx", "x", "why", "publish",
-                 "init", "create", "update", "upgrade", "link"}
-MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", re.MULTILINE)
+                 "init", "create", "update", "upgrade", "link", "unlink", "outdated", "audit", "store",
+                 "env", "info", "up", "list", "ls", "prune", "dedupe", "rebuild", "import", "patch",
+                 "pack", "config", "cache", "login", "logout", "whoami", "version", "versions", "bin",
+                 "root", "set", "get", "node", "workspace", "workspaces", "global", "run", "licenses",
+                 "fetch", "deploy", "setup", "self-update", "plugin", "npm", "constraints", "explain"}
+# every name on a rule line, so `lint fmt:` gives both; `bin/app:` counts too
+MAKE_RULE = re.compile(r"^([A-Za-z0-9_./ -]+?)\s*:(?!=)", re.MULTILINE)
+MAKE_FLAGS_WITH_VALUE = {"-C", "-f", "-j", "-I", "-o", "-W", "-l"}
+MAKEFILE_NAMES = ("Makefile", "makefile", "GNUmakefile")
 BACKTICKED = re.compile(r"`([^`\n]+)`")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,6}$")
 GLOB_CHARS = "<>*?[{"
 COMMON_EXTENSIONS = {"md", "txt", "json", "yaml", "yml", "toml", "js", "ts", "tsx", "jsx", "py", "go",
                      "rs", "rb", "java", "cs", "sh", "sql", "css", "scss", "html", "env", "lock",
-                     "cfg", "ini", "xml"}
+                     "cfg", "ini", "xml", "nix"}
 
 
 def project_files(root: Path) -> List[str]:
@@ -144,23 +171,50 @@ def project_files(root: Path) -> List[str]:
     return found
 
 
-def _package_scripts(root: Path) -> Optional[List[str]]:
-    """Script names of the root package.json; None when there is none to judge by."""
-    try:
-        scripts = json.loads((root / "package.json").read_text(encoding="utf-8")).get("scripts")
-    except (OSError, ValueError, AttributeError):
+MAX_MANIFESTS = 200
+
+
+def _package_scripts(root: Path, files: Optional[List[str]] = None) -> Optional[List[str]]:
+    """Script names of every package.json in the project, so a workspace's or a subfolder's scripts count;
+    None when there is none to judge by."""
+    names = [f for f in (project_files(root) if files is None else files)
+             if f == "package.json" or f.endswith("/package.json")][:MAX_MANIFESTS]
+    found: Optional[List[str]] = None
+    for name in names:
+        try:
+            scripts = json.loads((root / name).read_text(encoding="utf-8")).get("scripts")
+        except (OSError, ValueError, AttributeError):
+            continue
+        found = (found or []) + (list(scripts) if isinstance(scripts, dict) else [])
+    return found
+
+
+def _make_targets(root: Path, files: Optional[List[str]] = None) -> Optional[List[str]]:
+    """Targets of every makefile in the project (included `.mk` files too); None when there is no makefile
+    or one has pattern rules, which can make any target."""
+    names = [f for f in (project_files(root) if files is None else files)
+             if f.rsplit("/", 1)[-1] in MAKEFILE_NAMES or f.endswith(".mk")][:MAX_MANIFESTS]
+    if not any(f.rsplit("/", 1)[-1] in MAKEFILE_NAMES for f in names):
         return None
-    return list(scripts) if isinstance(scripts, dict) else []
+    targets: List[str] = []
+    for name in names:
+        try:
+            text = (root / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in MAKE_RULE.findall(text):
+            targets += line.split()
+    return None if any("%" in t for t in targets) else targets
 
 
 def _node_script_name(words: List[str]) -> Optional[str]:
     """The package.json script a `npm|pnpm|yarn|bun ...` command runs, or None."""
     if words[0] not in NODE_MANAGERS or len(words) < 2:
         return None
+    if words[1] == "run":  # `pnpm run -r build`: the script is the first word that is not a flag
+        return next((w for w in words[2:] if not w.startswith("-")), None)
     if words[0] == "bun":  # bun's own commands (`bun test`, `bun i`) are not scripts
-        return words[2] if words[1] == "run" and len(words) > 2 else None
-    if words[1] == "run":
-        return words[2] if len(words) > 2 else None
+        return None
     if words[1] in NODE_SHORTCUTS:
         return words[1]
     if words[0] != "npm" and words[1] not in NODE_BUILTINS and not words[1].startswith("-"):
@@ -175,12 +229,24 @@ def _stale_command(words: List[str], segment: str, root: Path) -> Optional[str]:
         scripts = _package_scripts(root)
         if scripts is not None and not any(fnmatch.fnmatchcase(s, name) for s in scripts):
             return 'command "%s" names no package.json script' % segment
-    if words[0] == "make" and (root / "Makefile").is_file():
-        target = next((w for w in words[1:] if not w.startswith("-") and "=" not in w), None)
-        if target is not None:
-            targets = MAKE_TARGET.findall((root / "Makefile").read_text(encoding="utf-8", errors="replace"))
-            if not any(fnmatch.fnmatchcase(t, target) for t in targets):
-                return 'make target "%s" doesn\'t exist' % target
+    if words[0] == "make":
+        target = _make_target_word(words[1:])
+        targets = _make_targets(root) if target is not None else None
+        if targets is not None and not any(fnmatch.fnmatchcase(t, target) for t in targets):
+            return 'make target "%s" doesn\'t exist' % target
+    return None
+
+
+def _make_target_word(args: List[str]) -> Optional[str]:
+    """The first target a `make ...` names: not a flag, not a flag's value (`-j 4`, `-C sub`), not VAR=x."""
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in MAKE_FLAGS_WITH_VALUE:
+            skip = True
+        elif not arg.startswith("-") and "=" not in arg:
+            return arg
     return None
 
 
@@ -206,9 +272,16 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
     reasons = []
     if rule.paths and files is None:
         files = project_files(root)
+    history: Optional[History] = None
     for glob in rule.paths:
         matcher = glob_to_regex(glob)
-        if not any(matcher.match(f) for f in files or []):
+        if any(matcher.match(f) for f in files or []):
+            continue
+        # stale only when git once had files there: a rule for a folder that is still to come,
+        # or for a file outside the project, has nothing to be out of date with
+        if history is None:
+            history = _path_history(root) or {}
+        if any(matcher.match(old) for old in history):
             reasons.append('paths "%s" match no file' % glob)
     # a command the rule forbids (breaks-if run) is allowed not to exist: "run make unit, not make test"
     for entry in rule.commands:
@@ -224,8 +297,8 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
 # Words that say a path is gone. A weak word counts only right before the token ("has no `x`");
 # a strong one counts anywhere in the token's own clause.
 WEAK_BEFORE = re.compile(r"\b(?:no longer|no|not|without|instead of)\s*$", re.IGNORECASE)
-STRONG = re.compile(r"\b(?:removed|deleted|gone|dropped|replaced|moved|renamed|no longer exists)\b",
-                    re.IGNORECASE)
+STRONG = re.compile(r"\b(?:removed|deleted|gone|dropped|replaced|moved|renamed|no longer exists"
+                    r"|none yet|not yet|comes? back|will be (?:added|created)|planned)\b", re.IGNORECASE)
 CLAUSE_END = ".;:!?\u2014()"
 
 
@@ -344,7 +417,7 @@ def _history_reason(claimed: str, history: History, tails: Set[str], root: Path)
     """Why a path that is not here is stale, or None when git never had it."""
     event = _last_event(history, claimed)
     if event is None:
-        return None
+        return _folder_reason(claimed, history)
     _, kind, new, sha = event
     for _ in range(MAX_HOPS):
         if kind == "deleted" or new is None:
@@ -360,6 +433,22 @@ def _history_reason(claimed: str, history: History, tails: Set[str], root: Path)
         else:
             return "was deleted (%s)" % next_sha
     return "moved to `%s` (%s)" % (new, sha)
+
+
+def _folder_reason(claimed: str, history: History) -> Optional[str]:
+    """Why a folder that is not here is stale: every file git had under it was moved or deleted."""
+    under = [(old, event) for old, event in history.items()
+             if old.startswith(claimed + "/") or ("/" + claimed + "/") in ("/" + old)]
+    if not under:
+        return None
+    sha = under[0][1][2]  # history is newest first
+    homes = set()
+    for old, (kind, new, _) in under:
+        tail = old[old.index(claimed + "/") + len(claimed):]  # "/Button.tsx"
+        if kind != "moved" or new is None or not new.endswith(tail):
+            return "was deleted (%s)" % sha
+        homes.add(new[:len(new) - len(tail)])
+    return "moved to `%s/` (%s)" % (homes.pop(), sha) if len(homes) == 1 else "was deleted (%s)" % sha
 
 
 def stale_lines(root: Path, rules: Optional[List[Rule]] = None,
@@ -494,6 +583,15 @@ def _rule_candidate(rule: Rule) -> Optional[Tuple[str, str]]:
     return "%s:%d" % (rule.rel, rule.body_line + offset), _normalise(text)
 
 
+SMALL_WORDS = {"the", "a", "an", "to", "of", "and", "or", "in", "on", "for", "is", "are", "be", "with",
+               "please", "always", "must", "should", "do", "it", "that", "this"}
+
+
+def _differ_in_a_word(a: str, b: str) -> bool:
+    """Two lines that differ in a word that carries meaning (`unit` or `e2e`) say different things."""
+    return bool((set(a.split()) ^ set(b.split())) - SMALL_WORDS)
+
+
 def duplicates(root: Path, rules: List[Rule]) -> List[str]:
     """Pairs of near-identical lines across CLAUDE.md files and rule texts, at most ten."""
     candidates = [c for rel in ("CLAUDE.md", ".claude/CLAUDE.md") for c in _claude_md_candidates(root, rel)]
@@ -507,7 +605,7 @@ def duplicates(root: Path, rules: List[Rule]) -> List[str]:
                 continue  # ratio <= 2*min/(la+lb), which cannot reach 0.85 at this length gap
             matcher.set_seq1(b)
             if (matcher.real_quick_ratio() >= SIMILAR and matcher.quick_ratio() >= SIMILAR
-                    and matcher.ratio() >= SIMILAR):
+                    and matcher.ratio() >= SIMILAR and not _differ_in_a_word(a, b)):
                 pairs.append("%s \u2248 %s" % (label_a, label_b))
                 if len(pairs) == MAX_PAIRS:
                     return pairs

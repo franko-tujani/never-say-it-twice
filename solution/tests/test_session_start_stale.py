@@ -23,9 +23,11 @@ def rule(header: str) -> str:
 
 class SessionStartStaleTest(unittest.TestCase):
     def test_paths_match_nothing(self):
-        p = make_project(self, {"src/new/a.py": "x",
+        p = make_project(self, {"src/new/a.py": "x", "src/old/a.py": "x",
                                 ".claude/rules/old.md": rule('paths: ["src/old/**"]'),
                                 ".claude/rules/new.md": rule('paths: ["src/new/**"]')})
+        git(p, "rm", "-q", "-r", "src/old")  # the files the rule was for are gone
+        git(p, "commit", "-q", "-m", "drop old")
         text = start(self, p)
         self.assertIn("Stale:", text)
         self.assertIn('- .claude/rules/old.md: paths "src/old/**" match no file', text)
