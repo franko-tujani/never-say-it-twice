@@ -1,0 +1,8 @@
+0.00 4.31 2.5    # type the edit request
+4.31 18.60 4.08  # wait
+18.60 23.60 1    # hold: holds off, names the rule and its why
+23.60 37.20 0
+37.20 39.14 2.5  # type the unrelated question
+39.14 43.32 3    # wait
+43.32 46.82 1    # hold: no mention of the freeze
+46.82 60.24 0

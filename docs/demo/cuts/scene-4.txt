@@ -1,0 +1,21 @@
+0.00 1.40 0
+1.40 1.90 1
+1.90 5.00 2.5     # type the ask
+5.00 5.40 1
+5.40 6.00 0
+6.00 50.50 9      # wait: bun not found, the nix shell works
+50.50 56.00 1     # hold: the rule proposal
+56.00 95.40 0
+95.40 99.40 2     # yes, the file is written
+99.40 101.60 1    # hold
+101.60 120.40 0
+120.40 121.00 1   # /clear
+121.00 121.50 0
+121.50 122.70 1   # a new session
+122.70 125.70 0
+125.70 128.40 2.5 # type the same ask
+128.40 128.80 1
+128.80 129.50 0
+129.50 145.50 5   # wait
+145.50 150.00 1   # hold: the nix form first, no failed command
+150.00 189.92 0
