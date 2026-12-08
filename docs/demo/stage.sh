@@ -11,6 +11,13 @@ src="${HABITAT:-$HOME/Projects/habitat}"
 snap="$demo/.git/demo-snap"
 g() { git -C "$demo" "$@"; }
 
+# No email address on screen: git shows a stand-in for every author, and new commits use it too.
+hide_emails() {
+  g log --all --format=%ae | sort -u | sed 's|.*|<demo@example.com> <&>|' > "$demo/.git/demo-mailmap"
+  g config mailmap.file "$demo/.git/demo-mailmap"
+  g config user.email demo@example.com
+}
+
 # Local settings: habitat's MCP servers off, Claude Code's auto permission mode, the macOS Keychain
 # tool denied (a pasted key made Claude reach for it in tests). Kept out of git status,
 # so git never restores it: build and reset both write it.
@@ -53,6 +60,7 @@ build() {
 
   local_settings
   echo ".claude/settings.local.json" >> "$demo/.git/info/exclude"
+  hide_emails
 
   # node_modules as a copy-on-write copy, so the test scene runs for real.
   [ -d "$src/node_modules" ] && cp -Rc "$src/node_modules" "$demo/node_modules"
@@ -89,5 +97,6 @@ case "${1:-}" in
   build) build ;;
   save)  [ -n "${2:-}" ] || { echo "usage: stage.sh save <n>"; exit 2; }; [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; save "$2" ;;
   reset) [ -n "${2:-}" ] || { echo "usage: stage.sh reset <n>"; exit 2; }; [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; reset "$2" ;;
-  *) echo "usage: stage.sh build | save <n> | reset <n>"; exit 2 ;;
+  hide-emails) [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; hide_emails ;;
+  *) echo "usage: stage.sh build | save <n> | reset <n> | hide-emails"; exit 2 ;;
 esac

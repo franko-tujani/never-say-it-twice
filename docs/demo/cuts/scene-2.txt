@@ -1,0 +1,9 @@
+# start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
+1.90 6.40 3       # type the ask
+8.40 17.00 4.3    # wait
+17.20 21.70 1     # hold: no edit, the rule and its why
+41.80 47.00 3     # type the commit ask
+48.90 52.00 3     # wait
+52.00 56.00 1     # the commit is held once with the rule; Claude checks
+56.00 59.60 2.5   # the commit goes through
+59.60 63.10 1     # hold

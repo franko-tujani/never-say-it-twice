@@ -1,0 +1,12 @@
+# start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
+1.90 4.80 2       # type the ask
+7.60 27.60 8      # wait: bun not found, the nix shell
+28.30 35.60 4     # wait
+36.50 41.00 1     # hold: the rule proposal
+94.20 94.80 1     # yes
+95.50 99.00 2     # the file is written
+99.00 101.00 1    # hold
+118.90 121.20 1   # /clear: a new session
+124.20 127.10 2   # type the same ask
+128.10 143.20 7   # wait
+143.20 147.20 1   # hold: the nix form first, no failed command

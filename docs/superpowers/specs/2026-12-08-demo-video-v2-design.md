@@ -83,3 +83,31 @@ with what Claude did instead.
 ## Franko's part
 
 Approve this. Optional: `/login` before recording. Afterwards: watch the cut, upload it, send the link.
+
+## As built (2026-12-08)
+
+The video is 2:54.5: title card 3 s, then 30, 20, 31, 25, 33, 16 and 14 s, end card 4 s. Where it differs
+from the text above:
+
+- **The demo copy is `/Users/Shared/habitat-demo`**, not `~/Projects/habitat-demo`. Claude Code walks up
+  from the project folder and loads `~/.claude/CLAUDE.md` as a project file for anything under the home
+  folder, `./try-plugin` or not. A first take of scene 2 said "following your global instructions". No
+  session in the final cut loaded it (checked in each session's transcript). The first cut's sessions did.
+- **Scene 3's first two prompts say "with the Edit tool".** In a first take Claude prepended the comments
+  through the shell, the second time through shell variables (`f=…; mv "$t" "$f"`), which the hooks do not
+  see, so that break was not counted by the hook. Then it said on screen that the block covers edit tools
+  only. That take was dropped. With the Edit tool the hook counts both breaks and suggests the block;
+  Claude passes the suggestion on and waits for a yes, and "yes, block it" gives it.
+- **Scene 5 was recorded twice.** In the first take Claude ran `git show` and the author's email address
+  was on screen. `stage.sh` now gives git a mailmap that shows a stand-in address for every author, and
+  sets it for new commits in the copy. In the kept take Claude makes the edit with `sed -i`; it goes
+  through because the rule has ended, while its file still says `block: true`.
+- **Scenes 6 and 7 were recorded before scene 5 was retaken.** Nothing they show depends on scene 5.
+- **`CLAUDE.md` line 70 still holds "1420"**, inside the note Claude added: "(Franko Tujani, 2026-12-08:
+  moved from 1420 in dfd2156)". The diff is 2 insertions and 2 deletions.
+- **"Login expires in 3 days"** is on screen at the start of each scene. A hidden `/clear` does not remove
+  it, and shows as a line of its own.
+- **The cut lists were written by hand.** `cuts.py` could not tell typing from stillness in these 10 fps
+  takes. The stretches came from `freezedetect` at a finer threshold (`n=0.00002:d=0.7`) and were checked
+  against contact sheets of the takes and of the final cut.
+- **The first cut** and its takes are in `~/Projects/nsit/demo-out/v1/`.

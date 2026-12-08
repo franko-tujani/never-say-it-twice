@@ -1,0 +1,8 @@
+# start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
+1.90 7.10 3.5     # type the ask
+8.20 15.40 4      # wait: the command fails twice
+15.60 17.60 1     # hold
+42.60 48.10 2.5   # !grep for the token in nsit's data folder
+48.10 50.10 1     # hold: nothing kept
+54.10 61.50 3     # !cat the session state
+61.50 65.50 1     # hold: a hash and a count
