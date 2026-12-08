@@ -1,6 +1,7 @@
-1|1/6 Remember: a remark in passing becomes a rule file with who, when, why and an end condition
-2|2/6 Scope: a new session holds off on the frozen files, and says nothing about it elsewhere
-3|3/6 Block: broken twice, the rule becomes a block, and the third edit is refused
+1|1/6 Remember: a remark becomes a rule file with who, when, why and an end condition
+2|2/6 Scope: the freeze at the frozen file, the commit rule before the commit runs, not after
+3|3/6 Block: broken twice, the rule becomes a block, the next edit is refused
 4|4/6 Learn: a command that fails here becomes a rule; the next session runs the right one first
-5|5/6 End and clean: the branch lands, the rule retires; a correction replaces lines in place
-6|6/6 Extension: a temporary rule backed by a check file
+5|5/6 End and clean: a squash merge lands, the block lifts at once; a correction replaces lines in place
+6|Never keep a secret: a token in a failed command leaves a hash and a count, no words
+7|6/6 Extension: a temporary rule backed by a check file

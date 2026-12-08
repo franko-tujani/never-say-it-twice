@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# edit.sh: cuts the six takes by docs/demo/cuts/scene-<n>.txt, burns one caption per scene into a bar at
+# edit.sh: cuts the seven takes by docs/demo/cuts/scene-<n>.txt, burns one caption per scene into a bar at
 # the bottom, and joins them between a title card and an end card.
 # Reads  ~/Projects/nsit/demo-out/takes/scene-<n>.mp4
 # Writes ~/Projects/nsit/demo-out/nsit-demo.mp4   (H.264, yuv420p, 30 fps, no audio)
@@ -38,7 +38,7 @@ card() {
   ffmpeg -v error -y -f lavfi -i "color=c=0x171717:s=1920x1080:r=30:d=$secs" -vf "${filter%,}" "${enc[@]}" "$file"
 }
 
-card "$work/title.mp4" 4 \
+card "$work/title.mp4" 3 \
   "$sans" 64 "nsit: never say it twice" \
   "$sans" 34 "A Claude Code plugin that gives Claude a project memory" \
   "$sans" 30 " " \
@@ -46,8 +46,8 @@ card "$work/title.mp4" 4 \
   "$sans" 30 "everything caught on screen is nsit." \
   "$sans" 30 " " \
   "$sans" 30 "Real Claude Code, live answers. Waiting is shortened; nothing Claude wrote is edited."
-for n in 1 2 3 4 5 6; do scene "$n"; done
-card "$work/end.mp4" 5 \
+for n in 1 2 3 4 5 6 7; do scene "$n"; done
+card "$work/end.mp4" 4 \
   "$sans" 56 "nsit: never say it twice" \
   "$sans" 30 " " \
   "$mono" 34 "/plugin marketplace add franko-tujani/never-say-it-twice" \
@@ -56,6 +56,6 @@ card "$work/end.mp4" 5 \
   "$sans" 32 "github.com/franko-tujani/never-say-it-twice"
 
 : > "$work/list.txt"
-for f in title scene-1 scene-2 scene-3 scene-4 scene-5 scene-6 end; do echo "file '$work/$f.mp4'" >> "$work/list.txt"; done
+for f in title scene-1 scene-2 scene-3 scene-4 scene-5 scene-6 scene-7 end; do echo "file '$work/$f.mp4'" >> "$work/list.txt"; done
 ffmpeg -v error -y -f concat -safe 0 -i "$work/list.txt" -c copy -movflags +faststart "$out/nsit-demo.mp4"
 ffprobe -v error -show_entries format=duration -of csv=p=0 "$out/nsit-demo.mp4" | awk '{printf "nsit-demo.mp4: %.1f s\n", $1}'

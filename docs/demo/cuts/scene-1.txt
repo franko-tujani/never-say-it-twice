@@ -1,15 +1,15 @@
-0.00 0.90 0
-0.90 2.90 2      # type the launch line, Claude Code starts
-2.90 4.10 1      # banner
-4.10 4.90 0
-4.90 13.30 2.5   # type the remark
-13.30 13.70 1
-13.70 15.30 0
-15.30 25.50 3.2  # wait
-25.50 29.50 1    # hold: the one-line proposal
-29.50 29.70 0
-29.70 35.60 2.5  # yes, the file is written
-35.60 38.10 1    # hold
-38.10 45.70 0
-45.70 50.10 2    # !cat the rule file
-50.10 53.32 0.65 # hold, stretched: who, when, why, until
+# start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
+0.90 3.10 2       # type the launch line
+3.30 4.30 1       # Claude Code starts
+5.10 13.50 4      # type the remark
+15.90 25.90 5     # wait
+25.90 29.40 1     # hold: the one-line proposal
+32.30 35.90 2     # yes, the file is written
+35.90 37.40 1     # hold
+46.70 50.80 2.5   # !cat the rule file
+50.80 54.30 0.85  # hold, stretched: who, when, why, until
+54.30 61.20 4     # type the second remark
+62.20 64.70 2     # wait
+64.90 68.40 1     # hold: the proposal for git commit*
+102.80 105.50 1.5 # yes, the file is written
+105.50 108.50 1   # hold

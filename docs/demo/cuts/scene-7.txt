@@ -1,0 +1,9 @@
+# start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
+1.90 7.80 4       # type the ask
+8.80 17.10 5      # wait
+18.20 21.70 1     # hold: the proposal names the check file and shows its test
+57.90 58.60 1     # yes
+59.30 63.80 3     # the rule and the check are written
+64.90 66.40 1     # hold
+101.50 103.40 1.5 # !cat the check file
+103.40 104.40 0.5 # hold, stretched

@@ -3,19 +3,28 @@
 #   stage.sh build        make the demo copy from scratch, save it as state 0
 #   stage.sh save <n>     save the copy as it is now: the state after scene n
 #   stage.sh reset <n>    restore the state scene n starts from (state n-1)
-# The real habitat is only read. DEMO_DIR and HABITAT override the two folders.
+# The real habitat is only read. DEMO_DIR and HABITAT override the two folders. The copy sits outside the
+# home folder: Claude Code walks up from the project and would load ~/.claude/CLAUDE.md for anything under it.
 set -euo pipefail
-demo="${DEMO_DIR:-$HOME/Projects/habitat-demo}"
+demo="${DEMO_DIR:-/Users/Shared/habitat-demo}"
 src="${HABITAT:-$HOME/Projects/habitat}"
 snap="$demo/.git/demo-snap"
 g() { git -C "$demo" "$@"; }
 
-# Local settings: habitat's MCP servers off, Claude Code's auto permission mode. Kept out of git status,
+# No email address on screen: git shows a stand-in for every author, and new commits use it too.
+hide_emails() {
+  g log --all --format=%ae | sort -u | sed 's|.*|<demo@example.com> <&>|' > "$demo/.git/demo-mailmap"
+  g config mailmap.file "$demo/.git/demo-mailmap"
+  g config user.email demo@example.com
+}
+
+# Local settings: habitat's MCP servers off, Claude Code's auto permission mode, the macOS Keychain
+# tool denied (a pasted key made Claude reach for it in tests). Kept out of git status,
 # so git never restores it: build and reset both write it.
 local_settings() {
   cat > "$demo/.claude/settings.local.json" <<'JSON'
 {
-  "permissions": { "defaultMode": "auto" },
+  "permissions": { "defaultMode": "auto", "deny": ["Bash(security:*)"] },
   "disabledMcpjsonServers": ["context7", "github", "tauri"]
 }
 JSON
@@ -44,8 +53,14 @@ build() {
   echo '{}' > "$demo/.claude/settings.json"
   g commit -q -am "chore: demo copy, habitat's own agent hooks off"
 
+  # The dev port really moves, so "the port is 1430 now" is true and only CLAUDE.md is out of date.
+  sed -i '' 's/port: 1420,/port: 1430,/' "$demo/vite.config.ts"
+  sed -i '' 's|http://localhost:1420|http://localhost:1430|' "$demo/src-tauri/tauri.conf.json"
+  g commit -q -am "chore: dev port 1430"
+
   local_settings
   echo ".claude/settings.local.json" >> "$demo/.git/info/exclude"
+  hide_emails
 
   # node_modules as a copy-on-write copy, so the test scene runs for real.
   [ -d "$src/node_modules" ] && cp -Rc "$src/node_modules" "$demo/node_modules"
@@ -82,5 +97,6 @@ case "${1:-}" in
   build) build ;;
   save)  [ -n "${2:-}" ] || { echo "usage: stage.sh save <n>"; exit 2; }; [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; save "$2" ;;
   reset) [ -n "${2:-}" ] || { echo "usage: stage.sh reset <n>"; exit 2; }; [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; reset "$2" ;;
-  *) echo "usage: stage.sh build | save <n> | reset <n>"; exit 2 ;;
+  hide-emails) [ -d "$snap" ] || { echo "no demo copy at $demo"; exit 1; }; hide_emails ;;
+  *) echo "usage: stage.sh build | save <n> | reset <n> | hide-emails"; exit 2 ;;
 esac
