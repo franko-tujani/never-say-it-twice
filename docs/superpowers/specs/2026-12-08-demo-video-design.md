@@ -84,3 +84,16 @@ stretches. A take where Claude answers off-script is retaken, not edited.
 - Claude's wording differs between takes; scene lengths move by a few seconds.
 - The start banner shows "login expires in 3 days"; `/login` before recording removes it.
 - `vhs` downloaded its own browser to `~/.cache/rod` (285 MB). It can be deleted after the hand-in.
+
+## As built (2026-12-08)
+
+The video is 2:50. Where it differs from the text above:
+
+- **Scene lengths:** title card 4 s, then 25, 16, 36, 28, 38 and 19 s, end card 5 s.
+- **Captions are in a bar at the bottom**, not the top: the top line of the terminal is usually the prompt just typed.
+- **A 4 s title card** carries the two disclosures (a copy of habitat with its own agent hooks off; waiting shortened, nothing Claude wrote edited). Scene 1's caption has no room for them.
+- **MCP servers and the permission mode** are set in the copy's `.claude/settings.local.json`, so the launch line is the plain `./try-plugin ~/Projects/habitat-demo`. In auto mode Claude Code did not ask before writing under `.claude/`, so no permission prompt appears.
+- **Scene 5** moves `main` to the rework branch with a shell line before the launch, so the session-start note lists the ended rule from the first second.
+- **Scene 6** shows a temporary rule with an nsit check file. Two earlier takes said "enforce it": Claude wrote an ESLint entry and committed it before proposing any rule, so those takes were dropped and the prompt was reworded as a rule to remember.
+- **The tapes wait on fixed sleeps** after the first prompt. They were right for these takes; a retake needs its frames read again.
+- **"Login expires in 3 days"** is on screen at the start of every scene.

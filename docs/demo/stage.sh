@@ -10,12 +10,24 @@ src="${HABITAT:-$HOME/Projects/habitat}"
 snap="$demo/.git/demo-snap"
 g() { git -C "$demo" "$@"; }
 
+# Local settings: habitat's MCP servers off, Claude Code's auto permission mode. Kept out of git status,
+# so git never restores it: build and reset both write it.
+local_settings() {
+  cat > "$demo/.claude/settings.local.json" <<'JSON'
+{
+  "permissions": { "defaultMode": "auto" },
+  "disabledMcpjsonServers": ["context7", "github", "tauri"]
+}
+JSON
+}
+
 build() {
   if [ -e "$demo" ]; then
     [ -d "$snap" ] || { echo "$demo exists and is not a demo copy: not touching it"; exit 1; }
     rm -rf "$demo"
   fi
   git clone -q "$src" "$demo"
+  mkdir -p "$snap"   # marks the folder as a demo copy from here on, so a build that dies can be rebuilt
   g branch -q -f main origin/main 2>/dev/null || true
   g checkout -q main
   g remote remove origin
@@ -32,18 +44,11 @@ build() {
   echo '{}' > "$demo/.claude/settings.json"
   g commit -q -am "chore: demo copy, habitat's own agent hooks off"
 
-  # Local settings: habitat's MCP servers off, Claude Code's auto permission mode. Kept out of git status.
-  cat > "$demo/.claude/settings.local.json" <<'JSON'
-{
-  "permissions": { "defaultMode": "auto" },
-  "disabledMcpjsonServers": ["context7", "github", "tauri"]
-}
-JSON
+  local_settings
   echo ".claude/settings.local.json" >> "$demo/.git/info/exclude"
 
   # node_modules as a copy-on-write copy, so the test scene runs for real.
   [ -d "$src/node_modules" ] && cp -Rc "$src/node_modules" "$demo/node_modules"
-  mkdir -p "$snap"
   save 0
   echo "built $demo"
 }
@@ -66,6 +71,7 @@ reset() {
   g read-tree --reset -u "$tree"
   g reset -q
   g branch -q -f main "$main"
+  local_settings
   for b in $(g for-each-ref --format='%(refname:short)' refs/heads); do
     case "$b" in main|work/demo|feat/updater-rework) ;; *) g branch -q -D "$b" ;; esac
   done

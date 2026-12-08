@@ -14,7 +14,7 @@ enc=(-an -r 30 -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -video_track
 scene() {
   local n="$1" parts="" labels="" k=0 start end speed
   while read -r start end speed _; do
-    [ -n "${start:-}" ] || continue
+    case "${start:-}" in ''|\#*) continue ;; esac
     case "$speed" in 0|0.0|0.00) continue ;; esac
     parts+="[0:v]trim=start=$start:end=$end,setpts=(PTS-STARTPTS)/$speed[p$k];"
     labels+="[p$k]"; k=$((k + 1))
