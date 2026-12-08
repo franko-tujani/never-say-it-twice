@@ -31,8 +31,13 @@ METHODS = {n for t in METHOD_TYPES for n in dir(t) if not n.startswith("_")} - {
 COMMENT_STARTS = ("//", "#", "*", "/*", "--", "<!--")
 
 
+MAX_CHECK_CHARS = 64 * 1024
+
+
 def scan_check(source: str) -> Optional[str]:
     """None when the check may run, else why not. The gate: run_check never starts a refused file."""
+    if len(source) > MAX_CHECK_CHARS:
+        return "too large"  # refused before parsing: a huge file would stall every edit
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):

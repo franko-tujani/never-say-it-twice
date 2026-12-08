@@ -20,7 +20,7 @@ class HeaderError(ValueError):
 
 def _header_end(lines: List[str]) -> Optional[int]:
     """Index of the closing fence line, or None when the text has no header."""
-    if not lines or lines[0].rstrip() != FENCE:
+    if not lines or lines[0].lstrip("\ufeff").rstrip() != FENCE:  # a byte-order mark may come first
         return None
     for i in range(1, len(lines)):
         if lines[i].rstrip() == FENCE:
@@ -199,7 +199,8 @@ class Rule:
 
     @property
     def block(self) -> bool:
-        return self.fields.get("block") is True
+        value = self.fields.get("block")  # `True` and `yes` are how YAML habits spell it
+        return value is True or (isinstance(value, str) and value.lower() in ("true", "yes", "on"))
 
     @property
     def text(self) -> str:
@@ -226,7 +227,7 @@ def load_rules(root: Path) -> Tuple[List[Rule], List[str]]:
         try:
             text = path.read_text(encoding="utf-8")
             fields, body = parse_header(text)
-        except (HeaderError, UnicodeDecodeError):
+        except (HeaderError, UnicodeDecodeError, OSError):  # OSError: a folder, a dangling link, no permission
             unreadable.append(rel)
             continue
         found.append(Rule(path, rel, path.stem, fields, body, text.count("\n") - body.count("\n") + 1))
@@ -277,7 +278,10 @@ def set_fields(rule: Rule, **updates: Any) -> None:
             last += 1
         lines[at:last] = [new]
         end -= last - at - 1
-    rule.path.write_text("".join(lines), encoding="utf-8")
+    # written beside the file and moved over it, so a hook reading at the same moment never sees half a rule
+    temp = rule.path.with_name(rule.path.name + ".nsit-tmp")
+    temp.write_text("".join(lines), encoding="utf-8")
+    os.replace(str(temp), str(rule.path))
     rule.fields.update({k.replace("_", "-"): v for k, v in updates.items()})
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import re
 import shlex
 import sys
@@ -23,6 +24,7 @@ def _expand_braces(glob: str) -> List[str]:
 
 
 def _single_glob_regex(glob: str) -> str:
+    glob = re.sub(r"(?:\*\*/){2,}", "**/", glob)  # `**/**/` means `**/`; stacked, the regex backtracks for ages
     out = ""
     i = 0
     while i < len(glob):
@@ -58,6 +60,7 @@ def _plain_glob(glob: str) -> str:
     return glob.lstrip("/")
 
 
+@functools.lru_cache(maxsize=512)
 def glob_to_regex(glob: str) -> "re.Pattern":
     """A path glob as a regex. A glob with no wildcard, or ending in `/`, also covers what is under it,
     so `src/checkout` freezes the folder."""
@@ -225,8 +228,14 @@ def _inner_command(segment: str) -> Optional[str]:
     return None
 
 
+MAX_COMMAND_CHARS = 100000
+
+
 def command_segments(command: str) -> List[str]:
-    """The single commands of a Bash command line, each as it really runs (see _unwrap)."""
+    """The single commands of a Bash command line, each as it really runs (see _unwrap).
+    A command too long to take apart in a hook's time gives none."""
+    if len(command) > MAX_COMMAND_CHARS:
+        return []
     found: List[str] = []
     for part in _split_unquoted(command):
         segment = _unwrap(part)

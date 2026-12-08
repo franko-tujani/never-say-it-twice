@@ -81,6 +81,14 @@ def _over(rule: Rule, root: Path) -> bool:
     return bool(rule.until) and ended(rule, root, today()) is not None
 
 
+def _bookkeep(action: Callable[[], None], what: str) -> None:
+    """Run a state update; when state can't be written, the deny or reminder it belongs to still goes out."""
+    try:
+        action()
+    except Exception as exc:
+        log_error(exc, what)
+
+
 def _blocked_reason(rule: Rule) -> str:
     return ("nsit: this breaks a project rule.\n%s\nWhy: %s\nTo lift it, the person edits or deletes %s."
             % (rule.text, rule.why, rule.rel))
@@ -157,9 +165,13 @@ def _command_reminders(payload: dict, root: Path) -> List[Rule]:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if payload.get("tool_name") != "Bash" or not isinstance(command, str) or not command.strip():
         return []
-    state = SessionState.load(data_dir(), payload.get("session_id"))
+    try:
+        shown = SessionState.load(data_dir(), payload.get("session_id")).shown
+    except Exception as exc:  # no state: remind anyway
+        log_error(exc, "reminder state")
+        shown = set()
     return [r for r in load_rules(root)[0]
-            if r.commands and r.slug not in state.shown and command_matches(r.commands, command)
+            if r.commands and r.slug not in shown and command_matches(r.commands, command)
             and not _over(r, root)]
 
 
@@ -220,14 +232,16 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         blocking = [r for r in _broken_rules(payload, root) if r.block]
         if blocking:
             deny_reason = _blocked_reason(blocking[0])
-            record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug])  # a working block is a use
+            # a working block is a use
+            _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug]), "block hit")
     if not deny_reason:
         try:
             hits = _check_hits(payload, root)
             blocked = [(r, n) for r, n in hits if r.block]
             if blocked:
                 deny_reason = _with_line(_blocked_reason(blocked[0][0]), blocked[0][1])
-                record_hit(ProjectState.load(data_dir(), root), [blocked[0][0].slug])
+                _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [blocked[0][0].slug]),
+                          "check block hit")
             elif hits and isinstance(payload.get("tool_use_id"), str):
                 state = SessionState.load(data_dir(), payload.get("session_id"))
                 state.checks[payload["tool_use_id"]] = [[r.slug, n] for r, n in hits]
@@ -238,8 +252,9 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         reminders = _command_reminders(payload, root)
         if reminders:
             contexts += [_reminder(r) for r in reminders]
-            _mark_shown(payload, reminders)
-            record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders])
+            _bookkeep(lambda: _mark_shown(payload, reminders), "reminder shown")
+            _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders]),
+                      "reminder hit")
     return _output("PreToolUse", contexts, deny_reason)
 
 
