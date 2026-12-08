@@ -39,7 +39,7 @@ class FailureLearningTest(unittest.TestCase):
     def test_fixed_after_failure(self):
         self.fail_cmd("npm test")
         text = self.context_of(self.succeed("npm run test:unit"))
-        self.assertIn("earlier `npm test` failed", text)
+        self.assertIn("an earlier `test` command failed", text)
         self.assertIn("npm run test:unit", text)
         self.assertIsNone(self.succeed("npm run test:unit"))
 
@@ -51,7 +51,7 @@ class FailureLearningTest(unittest.TestCase):
     def test_fix_matched_by_task_word(self):
         self.fail_cmd("make build")
         text = self.context_of(self.succeed("cargo build"))
-        self.assertIn("earlier `make build` failed", text)
+        self.assertIn("an earlier `build` command failed", text)
 
     def test_unrelated_success_silent(self):
         self.fail_cmd("npm test")
@@ -59,7 +59,7 @@ class FailureLearningTest(unittest.TestCase):
 
     def test_fix_matched_by_task_on_another_runner(self):
         self.fail_cmd("npm test")
-        self.assertIn("earlier `npm test` failed", self.context_of(self.succeed("bun run test")))
+        self.assertIn("an earlier `test` command failed", self.context_of(self.succeed("bun run test")))
 
     def test_two_scripts_of_one_runner_are_different_commands(self):
         self.fail_cmd("bun run test")

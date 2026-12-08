@@ -57,8 +57,36 @@ def _checks(raw: object) -> Dict[str, List[list]]:
     return result
 
 
+def text_key(text: str) -> str:
+    """A short hash of a command fingerprint or task word. State keeps this, never the words,
+    so a secret typed into a command cannot end up in what nsit keeps."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] if text else ""
+
+
+_KEY = re.compile(r"^[0-9a-f]{16}$")
+
+
+def _failures(raw: object) -> List[dict]:
+    """Failed commands as hashes and counts. Entries from older files, which held command text, are dropped."""
+    found: List[dict] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str) or not _KEY.match(entry["key"]):
+            continue
+        task, count = entry.get("task"), entry.get("count")
+        found.append({"key": entry["key"],
+                      "task": task if isinstance(task, str) and _KEY.match(task) else "",
+                      "count": count if isinstance(count, int) and not isinstance(count, bool) else 1,
+                      "resolved": bool(entry.get("resolved"))})
+    return found
+
+
+def _hashed(name: object) -> bool:
+    """False for a `fail:` name that carries a fingerprint's words (older files) and not its hash."""
+    return isinstance(name, str) and (not name.startswith("fail:") or bool(_KEY.match(name[len("fail:"):])))
+
+
 class SessionState:
-    """Per-session memory: reminders already shown, failed commands and approval counts."""
+    """Per-session memory: reminders already shown, failed commands (as hashes) and approval counts."""
 
     def __init__(self, path: Path, shown: Set[str], failures: List[dict], approvals: Dict[str, int],
                  checks: Optional[Dict[str, List[list]]] = None):
@@ -77,8 +105,8 @@ class SessionState:
         approvals = raw.get("approvals")  # missing in session files from before this field existed
         return cls(
             path,
-            set(shown) if isinstance(shown, list) else set(),
-            failures if isinstance(failures, list) else [],
+            {s for s in shown if _hashed(s)} if isinstance(shown, list) else set(),
+            _failures(failures),
             {k: v for k, v in approvals.items() if isinstance(v, int) and not isinstance(v, bool)}
             if isinstance(approvals, dict) else {},
             _checks(raw.get("checks")),
@@ -148,7 +176,7 @@ class ProjectState:
         key = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
         path = data / "projects" / (key + ".json")
         counts = _read_json(path).get("counts")
-        return cls(path, counts if isinstance(counts, dict) else {})
+        return cls(path, {k: v for k, v in counts.items() if _hashed(k)} if isinstance(counts, dict) else {})
 
     def save(self) -> None:
         _write_json_atomic(self.path, {"counts": self.counts})

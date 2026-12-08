@@ -173,7 +173,7 @@ why and break count. `CLAUDE.md` is otherwise left to its owner.
 ## When a command was the wrong one for this project
 
 A command didn't work here and another one did (`make test` is retired, `make unit` works). This applies
-when an nsit message says so ("earlier `X` failed and `Y` worked", "`X` keeps failing") and equally when
+when an nsit message says so ("an earlier `test` command failed and `Y` worked", "`X` keeps failing") and equally when
 you see it yourself with no message: a piped command (`make test 2>&1 | tail`) hides its exit code from
 the hooks, so don't wait for one.
 
@@ -188,7 +188,7 @@ pasted error output. Finish what the person asked first; the proposal is the las
 
 ## When an nsit message points at something
 
-- **"earlier `X` failed and `Y` worked"** or **"`X` keeps failing"**: see "When a command was the wrong
+- **"an earlier `test` command failed and `Y` worked"** or **"`X` keeps failing"**: see "When a command was the wrong
   one for this project".
 - **"the person sent the same short reply twice this session"**: act only if both were approvals of the
   same kind of action (not a refusal, not an answer to a question). Then propose one rule for the

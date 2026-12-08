@@ -13,7 +13,7 @@ from .match import bash_written_paths, command_matches, edited_path, path_matche
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, scrub
 from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
-                    safe_session_id, task_word)
+                    safe_session_id, task_word, text_key)
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -243,31 +243,25 @@ def _bash_command(payload: dict) -> Optional[str]:
     return command
 
 
-def _first_line(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "")
-
-
 def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
     command = _bash_command(payload)
     if command is None:
         return None
     safe = scrub(command, root)
     fp = fingerprint(safe)
-    error = payload.get("error")
-    if not isinstance(error, str) or not error.strip():
-        error = str(payload.get("tool_response", ""))
+    key = text_key(fp)
     state = SessionState.load(data_dir(), payload.get("session_id"))
-    entry = next((f for f in state.failures if f.get("fp") == fp and not f.get("resolved")), None)
+    entry = next((f for f in state.failures if f.get("key") == key and not f.get("resolved")), None)
     if entry is None:
-        state.failures.append({"fp": fp, "cmd": safe[:200],
-                               "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
+        # hashes only: no word of the command and none of its error output is kept
+        state.failures.append({"key": key, "task": text_key(task_word(fp)), "count": 1, "resolved": False})
     else:
         entry["count"] = entry.get("count", 1) + 1
     cross = _cross_session_note(payload, root, fp, state)
     state.save()
     if cross:
         return _output("PostToolUseFailure", [cross], None)
-    if entry is not None and entry["count"] == 2 and "fail:" + fp not in state.shown:
+    if entry is not None and entry["count"] == 2 and "fail:" + key not in state.shown:
         return _output("PostToolUseFailure", [
             "nsit: `%s` keeps failing. Find out how this project does it, "
             "then propose a rule (remember skill)." % safe[:200]], None)
@@ -284,11 +278,12 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
         return None
     session = safe_session_id(payload.get("session_id"))
     project = ProjectState.load(data_dir(), root)
-    entry = project.counts.get("fail:" + fp)
+    counter = "fail:" + text_key(fp)  # the fingerprint's hash: the counter outlives the session
+    entry = project.counts.get(counter)
     changed = False
     if not isinstance(entry, dict) or not isinstance(entry.get("n"), int) or isinstance(entry.get("n"), bool):
         entry = {"n": 0, "last": ""}
-        project.counts["fail:" + fp] = entry
+        project.counts[counter] = entry
         changed = True
     if entry.get("last") != session:
         entry["n"] += 1
@@ -296,11 +291,11 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
         changed = True
     if changed:
         project.save()
-    if entry["n"] < CROSS_SESSION_FAILURES or "fail:" + fp in state.shown:
+    if entry["n"] < CROSS_SESSION_FAILURES or counter in state.shown:
         return None
     if any(command_matches(rule.commands, fp) for rule in load_rules(root)[0] if rule.commands):
         return None
-    state.shown.add("fail:" + fp)
+    state.shown.add(counter)
     return ("nsit: `%s` has failed in %d sessions. Find out how the project does it, "
             "then propose a rule (remember skill)." % (fp, entry["n"]))
 
@@ -308,7 +303,7 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
 def _forget_failures(root: Path, fp: str) -> None:
     """The command works again: its sessions with failures stop counting towards the note."""
     project = ProjectState.load(data_dir(), root)
-    if project.counts.pop("fail:" + fp, None) is not None:
+    if project.counts.pop("fail:" + text_key(fp), None) is not None:
         project.save()
 
 
@@ -320,24 +315,25 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
     safe = scrub(command, root)
     fp = fingerprint(safe)
     task = task_word(fp)
+    key = text_key(fp)
     state = SessionState.load(data_dir(), payload.get("session_id"))
     changed = False
     for failure in state.failures:
-        failed_fp = failure.get("fp", "")
         if failure.get("resolved"):
             continue
-        if failed_fp == fp:
+        if failure.get("key") == key:
             failure["resolved"] = True  # the same command passed on retry: nothing to learn
             changed = True
             _forget_failures(root, fp)
             continue
         # the same job done another way (`npm test` -> `bun run test`), not just the same program
-        if not task or task_word(failed_fp) != task:
+        if not task or failure.get("task") != text_key(task):
             continue
         failure["resolved"] = True
         state.save()
-        return ("nsit: earlier `%s` failed and `%s` worked. If that's how this project works, "
-                "propose a rule (remember skill)." % (failure.get("cmd", ""), safe[:200]))
+        # the failed command's words were never kept; Claude has them in this session's context
+        return ("nsit: an earlier `%s` command failed and `%s` worked. If that's how this project works, "
+                "propose a rule (remember skill)." % (task, safe[:200]))
     if changed:
         state.save()
     return None
