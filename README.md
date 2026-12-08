@@ -165,4 +165,4 @@ cd solution && python3 -m unittest discover -s tests -v
 ## More
 
 - Design: [docs/superpowers/specs/2026-12-04-never-say-it-twice-design.md](docs/superpowers/specs/2026-12-04-never-say-it-twice-design.md)
-- Demo video: coming with the hand-in.
+- Demo video (2:55): https://youtu.be/96fdK8JyTxI
