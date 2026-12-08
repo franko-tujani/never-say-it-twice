@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import shutil
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -278,10 +280,21 @@ def set_fields(rule: Rule, **updates: Any) -> None:
             last += 1
         lines[at:last] = [new]
         end -= last - at - 1
-    # written beside the file and moved over it, so a hook reading at the same moment never sees half a rule
-    temp = rule.path.with_name(rule.path.name + ".nsit-tmp")
-    temp.write_text("".join(lines), encoding="utf-8")
-    os.replace(str(temp), str(rule.path))
+    # written to a temp file of its own beside the real file (a link is followed) and moved over it, so a hook
+    # reading at the same moment never sees half a rule and two writers never share a temp file
+    target = os.path.realpath(str(rule.path))
+    handle, temp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".nsit-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write("".join(lines))
+        shutil.copymode(target, temp)
+        os.replace(temp, target)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
     rule.fields.update({k.replace("_", "-"): v for k, v in updates.items()})
 
 

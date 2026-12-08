@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from .checkfiles import CHECKS_DIR, added_lines, candidate_lines, run_check, text_after
 from .checks import ended, housekeeping, today
 from .hookio import context, data_dir, deny, log_error
-from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
+from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
 from .secrets import find_secret, is_instruction_file, names_env_file, scrub
 from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
@@ -78,7 +78,7 @@ def _broken_rules(payload: dict, root: Path) -> List[Rule]:
 
 def _over(rule: Rule, root: Path) -> bool:
     """True when the rule's `until` is met: it no longer blocks, counts or reminds; session start lists it."""
-    return bool(rule.until) and ended(rule, root, today()) is not None
+    return bool(rule.until) and ended(rule, root, today(), for_sure=True) is not None
 
 
 def _bookkeep(action: Callable[[], None], what: str) -> None:
@@ -184,6 +184,16 @@ def _command_reminders(payload: dict, root: Path) -> List[Rule]:
             and not _over(r, root)]
 
 
+def _marked_shown(payload: dict, rules: List[Rule]) -> bool:
+    """Mark the rules shown for this session; False when session state can't be written."""
+    try:
+        _mark_shown(payload, rules)
+        return True
+    except Exception as exc:
+        log_error(exc, "reminder shown")
+        return False
+
+
 def _mark_shown(payload: dict, rules: List[Rule]) -> None:
     state = SessionState.load(data_dir(), payload.get("session_id"))
     state.shown.update(r.slug for r in rules)
@@ -223,7 +233,7 @@ def _secret_in_instruction_file(payload: dict, root: Path) -> Optional[str]:
         if not any(is_instruction_file(rel) for rel in bash_written_paths(command, root, cwd_path)):
             return None
         label = find_secret(command, root)
-        if label is None and names_env_file(command):
+        if label is None and any(names_env_file(segment) for segment in command_segments(command)):
             label = "the contents of an .env file"
         return _secret_reason(label) if label else None
     rel = edited_path(tool_name, tool_input, root)
@@ -263,11 +273,11 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         reminders = _command_reminders(payload, root)
         if reminders:
             texts = [_reminder(r) for r in reminders]
-            if any(r.rel.startswith(".claude/learned/") for r in reminders):
+            # hold only when the hold can be remembered: one that can't be marked shown would repeat forever
+            if _marked_shown(payload, reminders) and any(r.rel.startswith(".claude/learned/") for r in reminders):
                 deny_reason = _held_reason(texts)
             else:
                 contexts += texts
-            _bookkeep(lambda: _mark_shown(payload, reminders), "reminder shown")
             _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders]),
                       "reminder hit")
     return _output("PreToolUse", contexts, deny_reason)

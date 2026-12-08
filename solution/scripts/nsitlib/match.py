@@ -91,21 +91,53 @@ def rel_to_root(file_path: str, root: Path) -> Optional[str]:
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
+_RUNS_ITS_INPUT = {"bash", "sh", "zsh", "dash", "ssh", "eval"}
+
+
+def _feeds_a_shell(head: str) -> bool:
+    """True when the command a heredoc belongs to runs its input: `bash <<EOF`, `ssh host <<EOF`."""
+    words = _unwrap(re.split(r"[|;&]", head)[-1]).split()
+    return bool(words) and words[0].rsplit("/", 1)[-1] in _RUNS_ITS_INPUT
+
+
 def _without_heredoc_bodies(command: str) -> str:
-    """The command without the lines of its heredocs: those are text, not commands."""
+    """The command without the lines of its heredocs: those are text, not commands. Kept: the body of a
+    heredoc fed to a shell. `<<` inside quotes or `$(( ))` starts no heredoc."""
     lines = command.replace("\\\n", " ").split("\n")  # a backslash-newline continues the line
     kept: List[str] = []
+    quote = ""
     i = 0
     while i < len(lines):
-        kept.append(lines[i])
-        tags = [(m.group(3), bool(m.group(1))) for m in _HEREDOC.finditer(lines[i])]
+        line = lines[i]
+        kept.append(line)
         i += 1
-        for tag, strip_tabs in tags:
+        tags = []
+        j = 0
+        while j < len(line):
+            ch = line[j]
+            if quote:
+                if ch == "\\" and quote == '"':
+                    j += 1
+                elif ch == quote:
+                    quote = ""
+            elif ch in "'\"":
+                quote = ch
+            elif ch == "#" and (j == 0 or line[j - 1].isspace()):
+                break  # a comment
+            else:
+                found = _HEREDOC.match(line, j)
+                if found and line.rfind("$((", 0, j) <= line.rfind("))", 0, j):
+                    tags.append((found.group(3), bool(found.group(1)), _feeds_a_shell(line[:j])))
+                    j = found.end() - 1
+            j += 1
+        for tag, strip_tabs, runs in tags:
             while i < len(lines):
                 body = lines[i]
                 i += 1
                 if (body.lstrip("\t") if strip_tabs else body) == tag:
                     break
+                if runs:
+                    kept.append(body)
     return "\n".join(kept)
 
 
@@ -194,8 +226,8 @@ def _unwrap(segment: str) -> str:
         if not words:
             return ""
         first = words[0]
-        if first in _KEYWORDS:
-            segment = segment[len(first):]
+        if first in _KEYWORDS and not (first == "command" and len(words) > 1 and words[1].startswith("-")):
+            segment = segment[len(first):]  # `command -v git` asks about git; it runs nothing
         elif first == "sudo":
             segment = " ".join(_drop_flags(words[1:], {"-u", "-g"}))
         elif first == "env":
@@ -223,7 +255,9 @@ def _inner_command(segment: str) -> Optional[str]:
     except ValueError:
         return None
     for i, word in enumerate(words[1:-1], 1):
-        if word.startswith("-") and not word.startswith("--") and word.endswith("c"):
+        if not word.startswith("-"):
+            return None  # `bash build.sh -c test`: the -c belongs to the script
+        if not word.startswith("--") and word.endswith("c"):
             return words[i + 1]
     return None
 
@@ -249,7 +283,10 @@ def command_segments(command: str) -> List[str]:
 
 
 def command_matches(globs: List[str], command: str) -> bool:
-    candidates = command_segments(command) + [command.strip()]
+    """True when a glob matches the command, one of its segments as it really runs, or a segment as it was
+    typed, so a glob that names the wrapper (`sudo apt*`, `git -C app *`) keeps matching."""
+    typed = [] if len(command) > MAX_COMMAND_CHARS else [_drop_env_prefix(p) for p in _split_unquoted(command)]
+    candidates = command_segments(command) + [t for t in typed if t] + [command.strip()]
     return any(fnmatch.fnmatchcase(c, g) for g in globs for c in candidates)
 
 

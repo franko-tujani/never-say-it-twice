@@ -9,7 +9,7 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Job | How |
 |---|---|
 | Remember what was agreed, and why | When you state a decision in passing, Claude proposes it as a rule in one line; on your typed yes it writes a rule file with `said-by`, `said-on` and a `Why:` line. If you send the same short reply (2 to 6 words) twice in a session ("yes, open it"), Claude decides whether it was an approval and proposes keeping it as a rule. |
-| Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). A rule that has ended stops blocking, counting and reminding at once. Each session start lists rules that ended and lines or rules that point at files, folders, scripts or make targets that no longer exist. |
+| Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). A rule that has ended stops blocking, counting and reminding at once; for a branch that means a merge git can prove (a merge commit or a squash), not a branch that is missing or has no work of its own yet. Each session start lists rules that ended and lines or rules that point at files, folders, scripts or make targets that no longer exist. |
 | Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin holds the first matching Bash command of a session and shows the rule, so it arrives before the command runs, not with it. |
 | Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. The rule is global, so the next session knows the command before it picks one. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
@@ -78,7 +78,7 @@ Why: the redesign rewrites it; edits now mean merge conflicts.
 
 - **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/` (a how-to rule from a failed command is global instead); neither → `.claude/rules/` with no `paths`, loaded in every session.
 - `paths` is the only field Claude Code reads; the rest are the plugin's own. `paths` is written as a block list, the form Claude Code documents for rule files.
-- `commands`: globs on Bash commands. A matching command gets the rule's text and why, once per session: a rule in `.claude/learned/` holds the command once (a deny that says so, and the retry runs); a rule in `.claude/rules/`, which Claude Code has already loaded, only adds its text. Moments are written as commands ("before committing" → `git commit*`). A command matches as it really runs: inside `cd web && …`, after `CI=1`, `env`, `sudo`, `time`, `timeout 60`, in `( … )` or `bash -c "…"`, by an absolute path, or as `git -C dir commit`. Heredoc bodies and comments are text, not commands.
+- `commands`: globs on Bash commands. A matching command gets the rule's text and why, once per session: a rule in `.claude/learned/` holds the command once (a deny that says so, and the retry runs); a rule in `.claude/rules/`, which Claude Code has already loaded, only adds its text. Moments are written as commands ("before committing" → `git commit*`). A command matches as it really runs: inside `cd web && …`, after `CI=1`, `env`, `sudo`, `time`, `timeout 60`, in `( … )` or `bash -c "…"`, by an absolute path, or as `git -C dir commit`. Comments are not commands, and neither are heredoc bodies, unless the heredoc is fed to a shell (`bash <<EOF`, `ssh host <<EOF`).
 - `breaks-if`: `{ run: [globs], edit: [globs], check: "<slug>.py" }`. Optional; some rules can't be checked by a script. An `edit` glob with no wildcard, or ending in `/`, covers the folder (`src/checkout` freezes what is under it); on macOS letter case is ignored. `check` names a file in `.claude/checks/` and needs `edit`. `backed-by` is the project file that holds a team rule's check.
 - `until`: `{ date: YYYY-MM-DD }`, `{ merged: <branch> }` (merged into the default branch, squash-merged so that every file it changed reads the same there, or no local or remote-tracking ref left; no fetch), `{ exists: <path> }`, `{ gone: <path> }`, or `{ when: "<free text>" }` (shown with the reminder so Claude can ask).
 - `said-by` comes from `git config user.name`, else "the user". The body is the rule, then `Why:`, about five lines at most.
@@ -111,8 +111,8 @@ A block covers the Edit, Write, MultiEdit and NotebookEdit tools, and Bash comma
   - a token pattern from the kit's `./check` (API keys, GitHub and npm tokens, AWS key ids, Slack tokens, private key headers, URLs carrying a user and password, bearer tokens);
   - an exact value of 8 or more characters from the project's `.env` files (the root and its immediate subfolders; `.example`, `.sample` and `.template` files are skipped);
   - a token shape of Stripe, Google, GitLab or Vault, or a JWT;
-  - a secret-looking assignment: an UPPERCASE name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value of 8 or more characters that isn't a number or a path (so `AUTH_MODE=mock` and `SSH_AUTH_SOCK=/run/…` are fine), or a name with password, secret, token, api key or credential in any case and any of `=`, `:`, JSON or YAML spelling, set to 8 or more characters holding both letters and digits;
-  - for a Bash command, a word that is an `.env` file (`cat .env >> CLAUDE.md`), since its values would be copied without appearing in the command;
+  - a secret-looking assignment: an UPPERCASE name containing PASS, SECRET, TOKEN, KEY, AUTH or CREDENTIAL set to a value of 8 or more characters that isn't a number or a path (so `AUTH_MODE=mock` and `SSH_AUTH_SOCK=/run/…` are fine), or a name with password, secret, token, api key or credential in any case and any of `=`, `:`, JSON or YAML spelling, set to a value that mixes upper case, lower case and digits, or to 16 or more letters and digits in one run (so `token: expires30d` and `secretName: my-app-secret-v2` are fine);
+  - for a Bash command, an `.env` file read by `cat`, `cp`, `grep` and the like (`cat .env >> CLAUDE.md`), since its values would be copied without appearing in the command;
   - a value after `--password`, `--token`, `--secret` or `--api-key`.
 
   The deny message names the kind of finding, never the value.
@@ -147,7 +147,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-245 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
+256 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
 
 ## More
 

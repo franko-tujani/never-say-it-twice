@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -61,7 +62,19 @@ def _is_ancestor(root: Path, ref: str, target: str) -> bool:
     return check is not None and check.returncode == 0
 
 
-def _merged_reason(root: Path, branch: str) -> Optional[str]:
+def _on_first_parent_line(root: Path, ref: str, target: str) -> bool:
+    """True when ref is a commit of the target's own line (first parents only): a branch that has no work
+    of its own yet, or was fast-forwarded. A merge commit brings a branch in as a second parent instead."""
+    tip = _git(root, "rev-parse", "--verify", "--quiet", ref)
+    line = _git(root, "rev-list", "--first-parent", "--max-count=5000", target)
+    if tip is None or line is None or tip.returncode != 0 or line.returncode != 0:
+        return True  # can't tell: not for sure
+    return tip.stdout.strip() in line.stdout.split()
+
+
+def _merged_reason(root: Path, branch: str, for_sure: bool = False) -> Optional[str]:
+    """Why the branch counts as merged, or None. With for_sure, only a merge git can prove counts: a branch
+    that is missing, or has no work of its own, may never have been merged at all."""
     default = default_branch(root)
     if default is None or branch == default:
         return None
@@ -69,14 +82,18 @@ def _merged_reason(root: Path, branch: str) -> Optional[str]:
     if refs is None:
         return None
     if not refs:
-        return "branch %s is gone" % branch
+        return None if for_sure else "branch %s is gone" % branch
     target = next((r for r in _branch_refs(root, default) or [] if r.startswith("refs/heads/")), None)
     if target is None:
         target = "refs/remotes/origin/" + default
     # a local branch decides alone; otherwise any remote-tracking copy that is merged counts
     candidates = ["refs/heads/" + branch] if "refs/heads/" + branch in refs else refs
-    if any(_is_ancestor(root, ref, target) or _squashed_into(root, ref, target) for ref in candidates):
-        return "branch %s is merged" % branch
+    for ref in candidates:
+        if _is_ancestor(root, ref, target):
+            if not for_sure or not _on_first_parent_line(root, ref, target):
+                return "branch %s is merged" % branch
+        elif _squashed_into(root, ref, target):
+            return "branch %s is merged" % branch
     return None
 
 
@@ -89,13 +106,14 @@ def _squashed_into(root: Path, ref: str, target: str) -> bool:
     base = _git(root, "merge-base", ref, target)
     if base is None or base.returncode != 0 or not base.stdout.strip():
         return False
-    changed = _git(root, "-c", "core.quotepath=off", "diff", "--name-only", "-z", base.stdout.strip(), ref, "--")
+    changed = _git(root, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", "-z",
+                   base.stdout.strip(), ref, "--")
     if changed is None or changed.returncode != 0:
         return False
     files = [f for f in changed.stdout.split("\0") if f]
     if not files or len(files) > MAX_SQUASH_FILES:
         return False
-    same = _git(root, "diff", "--quiet", target, ref, "--", *files)
+    same = _git(root, "--literal-pathspecs", "diff", "--no-renames", "--quiet", target, ref, "--", *files)
     return same is not None and same.returncode == 0
 
 
@@ -115,14 +133,16 @@ def today() -> date:
         return date.today()
 
 
-def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
-    """Why the rule ended, or None. The first met key of `until` wins."""
+def ended(rule: Rule, root: Path, today: date, for_sure: bool = False) -> Optional[str]:
+    """Why the rule ended, or None. The first met key of `until` wins. With for_sure, a `merged` branch
+    counts only when git can prove the merge: that decides whether a rule still blocks, where a wrong
+    "ended" would switch a rule off."""
     for key, value in (rule.until or {}).items():
         reason = None
         if key == "date":
             reason = _date_reason(value, today)
         elif key == "merged" and isinstance(value, str) and value:
-            reason = _merged_reason(root, value)
+            reason = _merged_reason(root, value, for_sure)
         elif key == "exists" and isinstance(value, str) and value:
             reason = "%s exists" % value if (root / value).exists() else None
         elif key == "gone" and isinstance(value, str) and value:
@@ -146,7 +166,7 @@ NODE_BUILTINS = {"install", "add", "remove", "i", "ci", "exec", "dlx", "x", "why
                  "fetch", "deploy", "setup", "self-update", "plugin", "npm", "constraints", "explain"}
 # every name on a rule line, so `lint fmt:` gives both; `bin/app:` counts too
 MAKE_RULE = re.compile(r"^([A-Za-z0-9_./ -]+?)\s*:(?!=)", re.MULTILINE)
-MAKE_FLAGS_WITH_VALUE = {"-C", "-f", "-j", "-I", "-o", "-W", "-l"}
+MAKE_FLAGS_WITH_VALUE = {"-C", "-f", "-j", "-I", "-o", "-W", "-l", "--jobs", "--directory", "--file"}
 MAKEFILE_NAMES = ("Makefile", "makefile", "GNUmakefile")
 BACKTICKED = re.compile(r"`([^`\n]+)`")
 FILE_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,6}$")
@@ -156,6 +176,7 @@ COMMON_EXTENSIONS = {"md", "txt", "json", "yaml", "yml", "toml", "js", "ts", "ts
                      "cfg", "ini", "xml", "nix"}
 
 
+@functools.lru_cache(maxsize=8)
 def project_files(root: Path) -> List[str]:
     """Relative POSIX paths of the project's files: git's view, else a capped walk."""
     listed = _git(root, "ls-files", "-z", "-co", "--exclude-standard")
@@ -177,8 +198,9 @@ MAX_MANIFESTS = 200
 def _package_scripts(root: Path, files: Optional[List[str]] = None) -> Optional[List[str]]:
     """Script names of every package.json in the project, so a workspace's or a subfolder's scripts count;
     None when there is none to judge by."""
-    names = [f for f in (project_files(root) if files is None else files)
-             if f == "package.json" or f.endswith("/package.json")][:MAX_MANIFESTS]
+    names = sorted((f for f in (project_files(root) if files is None else files)
+                    if f == "package.json" or f.endswith("/package.json")),
+                   key=lambda f: (f.count("/"), f))[:MAX_MANIFESTS]  # the root's first
     found: Optional[List[str]] = None
     for name in names:
         try:
@@ -385,6 +407,7 @@ History = Dict[str, Tuple[str, Optional[str], str]]
 MAX_HOPS = 10
 
 
+@functools.lru_cache(maxsize=8)
 def _path_history(root: Path) -> Optional[History]:
     """Paths git history shows as deleted or renamed away; None when git can't say."""
     log = _git(root, "-c", "core.quotepath=off", "log", "--diff-filter=DR", "-M",
@@ -439,14 +462,13 @@ def _history_reason(claimed: str, history: History, tails: Set[str], root: Path)
 
 def _folder_reason(claimed: str, history: History) -> Optional[str]:
     """Why a folder that is not here is stale: every file git had under it was moved or deleted."""
-    under = [(old, event) for old, event in history.items()
-             if old.startswith(claimed + "/") or ("/" + claimed + "/") in ("/" + old)]
+    under = [(old, event) for old, event in history.items() if ("/" + claimed + "/") in ("/" + old)]
     if not under:
         return None
     sha = under[0][1][2]  # history is newest first
     homes = set()
     for old, (kind, new, _) in under:
-        tail = old[old.index(claimed + "/") + len(claimed):]  # "/Button.tsx"
+        tail = ("/" + old)[("/" + old).index("/" + claimed + "/") + len(claimed) + 1:]  # "/Button.tsx"
         if kind != "moved" or new is None or not new.endswith(tail):
             return "was deleted (%s)" % sha
         homes.add(new[:len(new) - len(tail)])

@@ -43,18 +43,24 @@ GUARD_ASSIGNMENT = re.compile(
 
 # The same in the spellings of JSON, YAML and TOML: "apiKey": "...", db_password: ..., password = "...".
 LOOSE_ASSIGNMENT = re.compile(
-    r"[\"']?\b[A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_-]*[\"']?"
+    r"[\"']?\b[A-Za-z0-9_-]{0,40}(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_-]{0,40}[\"']?"
     r"\s*[:=]\s*[\"']?(?P<value>[^\s\"',;`]{8,})", re.IGNORECASE)
-REFERS_ELSEWHERE = re.compile(r"env|[(){}]", re.IGNORECASE)
+REFERS_ELSEWHERE = re.compile(r"env|[(){}\[\]*:/]", re.IGNORECASE)
+LONG_VALUE = 16
 
 
 def _loose_secret(text: str) -> bool:
-    """A lowercase-style assignment whose value reads like a secret: letters and digits, not a pointer."""
+    """A lowercase-style assignment whose value reads like a secret, not like a name or a pointer:
+    upper case, lower case and digits together, or 16 or more letters and digits in one run.
+    `expires30d`, `my-app-secret-v2` and `https://...` are ordinary words in a rule file."""
     for match in LOOSE_ASSIGNMENT.finditer(text):
         value = match.group("value")
         if value[0] in "$<~/[" or value.startswith("./") or REFERS_ELSEWHERE.search(value):
             continue
-        if any(c.isdigit() for c in value) and any(c.isalpha() for c in value):
+        digit, lower, upper = (any(test(c) for c in value) for test in (str.isdigit, str.islower, str.isupper))
+        if digit and lower and upper:
+            return True
+        if digit and (lower or upper) and len(value) >= LONG_VALUE and "-" not in value and "_" not in value:
             return True
     return False
 
@@ -183,14 +189,20 @@ def scrub(text: str, root: Path) -> str:
 ENV_FILE_WORD = re.compile(r"(?:^|/)\.env(?:\.[\w.-]+)?$")
 
 
-def names_env_file(command: str) -> bool:
-    """True when a word of the command is an .env file (not an example one): its values could be copied
-    without ever appearing in the command."""
+READS_FILES = {"cat", "cp", "mv", "grep", "egrep", "rg", "sed", "awk", "head", "tail", "sort", "cut", "tr",
+               "paste", "less", "more", "install", "ln", "dd", "source", ".", "tee", "xargs"}
+
+
+def names_env_file(segment: str) -> bool:
+    """True when one command reads an .env file (not an example one): `cat .env`, `grep KEY web/.env`.
+    Its values could then be copied without ever appearing in the command. `echo ... .env` only says the name."""
     try:
-        words = shlex.split(command)
+        words = shlex.split(segment)
     except ValueError:
-        words = command.split()
-    return any(ENV_FILE_WORD.search(w) and not w.endswith(EXAMPLE_SUFFIXES) for w in words)
+        words = segment.split()
+    if not words or words[0].rsplit("/", 1)[-1] not in READS_FILES:
+        return False
+    return any(ENV_FILE_WORD.search(w) and not w.endswith(EXAMPLE_SUFFIXES) for w in words[1:])
 
 
 _LOWER_FILES = {f.lower() for f in INSTRUCTION_FILES}
