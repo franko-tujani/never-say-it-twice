@@ -3,8 +3,8 @@
 #   stage.sh build        make the demo copy from scratch, save it as state 0
 #   stage.sh save <n>     save the copy as it is now: the state after scene n
 #   stage.sh reset <n>    restore the state scene n starts from (state n-1)
-# The real habitat is only read. DEMO_DIR and HABITAT override the two folders. The copy sits outside the
-# home folder: Claude Code walks up from the project and would load ~/.claude/CLAUDE.md for anything under it.
+# The real habitat is only read. DEMO_DIR and HABITAT override the two folders.
+# The copy sits outside the home folder, where Claude Code would also load ~/.claude/CLAUDE.md.
 set -euo pipefail
 demo="${DEMO_DIR:-/Users/Shared/habitat-demo}"
 src="${HABITAT:-$HOME/Projects/habitat}"

@@ -98,12 +98,13 @@ from the text above:
   see, so that break was not counted by the hook. Then it said on screen that the block covers edit tools
   only. That take was dropped. With the Edit tool the hook counts both breaks and suggests the block;
   Claude passes the suggestion on and waits for a yes, and "yes, block it" gives it.
-- **Scene 5 was recorded three times.** In the first take Claude ran `git show` and the author's email
-  address was on screen. `stage.sh` now gives git a mailmap that shows a stand-in address for every author,
-  and sets it for new commits in the copy. In the second take Claude made the edit with `sed -i` in the
-  shell. Fed to the hook by hand, that same command is refused while the rule is live and passes after the
-  squash merge, but a viewer cannot tell, so the prompt now says "with the Edit tool": the tool scene 3
-  shows being refused goes through here, while the rule file still says `block: true`.
+- **Scene 5 was recorded three times.**
+  - Take 1: Claude ran `git show` and the author's email address was on screen. `stage.sh` now gives git a
+    mailmap that shows a stand-in address for every author, and sets it for new commits in the copy.
+  - Take 2: Claude made the edit with `sed -i` in the shell. Fed to the hook by hand, that command is
+    refused while the rule is live and passes after the squash merge, but a viewer cannot tell.
+  - Take 3, kept: the prompt says "with the Edit tool". The tool scene 3 shows being refused goes through
+    here, while the rule file still says `block: true`.
 - **Scenes 6 and 7 were recorded before scene 5 was retaken.** Nothing they show depends on scene 5.
 - **`CLAUDE.md` line 70 still holds "1420"**, inside the note Claude added: "(Franko Tujani, 2026-12-08:
   moved from 1420 in dfd2156)". The diff is 2 insertions and 2 deletions.

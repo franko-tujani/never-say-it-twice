@@ -51,7 +51,11 @@ INTRO = ("nsit is on: when the person states a decision, correction or reason wo
 - [ ] **Step 2: Run** `cd solution && python3 -m unittest tests.test_session_start_ended -v`. Expected: the two tests that compare with `INTRO` fail.
 - [ ] **Step 3: Set `ON_LINE` in `events.py` to the same text.**
 - [ ] **Step 4: Run the whole suite.** `cd solution && python3 -m unittest discover -s tests`. Expected: OK.
-- [ ] **Step 5: Skill.** The `description` gains "when a command turned out to be the wrong one for this project and another one worked". The "earlier `X` failed and `Y` worked" item becomes its own section, "When a command was the wrong one for this project": it applies on an nsit message and also when Claude sees it with no message, and says why (a piped command hides its exit code from the hooks). The guard stays word for word: only the wrong command or tool for this project, not a real test failure, a typo or a flaky run. The proposal comes as the last line of the reply that reports the task.
+- [ ] **Step 5: Skill.**
+  - The `description` gains "when a command turned out to be the wrong one for this project and another one worked".
+  - The "earlier `X` failed and `Y` worked" item becomes its own section, "When a command was the wrong one for this project": it applies on an nsit message and also when Claude sees it with no message, and says why (a piped command hides its exit code from the hooks).
+  - The guard stays word for word: only the wrong command or tool for this project, not a real test failure, a typo or a flaky run.
+  - The proposal comes as the last line of the reply that reports the task.
 - [ ] **Step 6: README.** The job 4 row says Claude also proposes a rule when it sees this itself, and why. Same length or shorter.
 - [ ] **Step 7: Commit.** `fix: propose a rule when Claude finds the working command itself`
 

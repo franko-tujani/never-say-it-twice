@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """cuts.py <scene-n.tape> <freeze log> <take length in seconds>: prints a draft cut list for one take.
 
-A take alternates between action (typing, then Claude working) and holds (a finished answer sitting on
-screen). ffmpeg's freezedetect finds the still stretches; a still stretch of HOLD_MIN seconds or more is
-a hold. Each action span belongs to one Type line of the tape, in order: its first part is typing, the
-rest is waiting. The draft keeps typing at TYPE_SPEED, squeezes the waiting into WORK_MAX seconds and
+ffmpeg's freezedetect finds the still stretches; one of HOLD_MIN seconds or more is a hold (a finished
+answer on screen). Each stretch between holds belongs to one Type line of the tape, in order: first
+typing, then waiting. The draft keeps typing at TYPE_SPEED, squeezes waiting into WORK_MAX seconds and
 keeps HOLD seconds of each hold. Lines are "start end speed  # label"; speed 0 cuts the stretch.
-The draft is checked against frames and corrected by hand where a span holds two Type lines.
+The second cut's lists were written by hand (see the v2 design).
 """
 import re, sys
 

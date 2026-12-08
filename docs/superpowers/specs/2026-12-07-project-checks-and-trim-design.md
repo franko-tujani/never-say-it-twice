@@ -147,21 +147,25 @@ body line. nsit isn't used outside test runs yet, so no rule in use carries it.
 ### 3. Trim
 
 - **Gone-word parser** (`_says_gone`, `_clause_says_gone`, `WEAK_BEFORE`, `STRONG`, `CLAUSE_END` in
-  `checks.py`): first two live `claude -p` runs, the way `./try-plugin` loads nsit, on a fresh clone of
-  habitat with its remote removed and the parser off, on habitat's real `svelte.config.js` line. If Claude drops
-  the item on the note's sentence alone in both runs ("If a listed line already says the path is gone, it is
-  still true, so leave it out"), remove the parser and its tests. If not, keep it and say so in the PR. This
-  ships in its own PR, ahead of the check files (*Claude's call*).
-- **Repeated approval, streamlined:** the hook no longer decides what an approval is. It counts short prompts in
-  a session: 2 to 6 words, not ending in `?`, keyed by a hash of the lowercased text without punctuation. The
-  second time the same one is sent, once per key, it adds: "nsit: the person sent the same short reply twice
-  this session ("<the prompt>"). If both times it approved the same kind of action, propose keeping that as a
-  rule (remember skill)." The prompt is quoted from the current message only; session state stores only the
-  hash and count. `ACTION_WORDS`, `AFFIRMATIONS`, `FILLER_WORDS`, `REFUSAL_WORDS` and their tests go. The
-  skill's existing approval section (global rule, never remove a safety step) stays.
-  Trade-off: "yes, open it" and "go ahead, open it" no longer count as the same; Claude, not a word list, tells
-  a refusal from an approval. One-word prompts never count, so the person's `yes` to nsit's own proposals
-  doesn't.
+  `checks.py`):
+  - First, two live `claude -p` runs, the way `./try-plugin` loads nsit, on a fresh clone of habitat with its
+    remote removed and the parser off, on habitat's real `svelte.config.js` line.
+  - If Claude drops the item on the note's sentence alone in both runs ("If a listed line already says the path
+    is gone, it is still true, so leave it out"), remove the parser and its tests. If not, keep it and say so
+    in the PR.
+  - This ships in its own PR, ahead of the check files (*Claude's call*).
+- **Repeated approval, streamlined:** the hook no longer decides what an approval is.
+  - It counts short prompts in a session: 2 to 6 words, not ending in `?`, keyed by a hash of the lowercased
+    text without punctuation.
+  - The second time the same one is sent, once per key, it adds: "nsit: the person sent the same short reply
+    twice this session ("<the prompt>"). If both times it approved the same kind of action, propose keeping
+    that as a rule (remember skill)."
+  - The prompt is quoted from the current message only; session state stores only the hash and count.
+  - `ACTION_WORDS`, `AFFIRMATIONS`, `FILLER_WORDS`, `REFUSAL_WORDS` and their tests go. The skill's existing
+    approval section (global rule, never remove a safety step) stays.
+  - Trade-off: "yes, open it" and "go ahead, open it" no longer count as the same; Claude, not a word list,
+    tells a refusal from an approval. One-word prompts never count, so the person's `yes` to nsit's own
+    proposals doesn't.
 - **Skill:** the "Backing a block with a check" section is replaced by section 1 above.
 
 ### 4. Stale commands
@@ -184,12 +188,13 @@ body line. nsit isn't used outside test runs yet, so no rule in use carries it.
 
 ### Testing
 
-- Integration (hook JSON through `nsit.py`, throwaway git project): a check file that matches an added line is
-  counted, then denied once blocked; an exempt line passes; an unchanged matching line elsewhere in the file
-  doesn't count; a check file with a forbidden import is listed as Unreadable and never runs; a check that hangs
-  fails open; the secret guard denies a token written to `.claude/checks/`; the same short prompt twice nudges
-  once and a one-word prompt never does; a removed bun script named in `CLAUDE.md` is Stale; an ended rule with
-  `backed-by` names its backing file.
+- Integration (hook JSON through `nsit.py`, throwaway git project):
+  - a check file that matches an added line is counted, then denied once blocked; an exempt line passes; an
+    unchanged matching line elsewhere in the file doesn't count;
+  - a check file with a forbidden import is listed as Unreadable and never runs; a check that hangs fails open;
+  - the secret guard denies a token written to `.claude/checks/`;
+  - the same short prompt twice nudges once and a one-word prompt never does;
+  - a removed bun script named in `CLAUDE.md` is Stale; an ended rule with `backed-by` names its backing file.
 - Unit: the import scan's edge cases; the added-lines diff.
 - Live: one habitat-clone session where a team convention is proposed with a `tools/agent/rules.ts` entry, and
   one where an agent-only content rule gets a check file and is blocked at the second break.
