@@ -86,7 +86,7 @@ Approve this. Optional: `/login` before recording. Afterwards: watch the cut, up
 
 ## As built (2026-12-08)
 
-The video is 2:54.5: title card 3 s, then 30, 20, 31, 25, 33, 16 and 14 s, end card 4 s. Where it differs
+The video is 2:55: title card 3 s, then 30, 20, 31, 25, 33, 16 and 14 s, end card 4 s. Where it differs
 from the text above:
 
 - **The demo copy is `/Users/Shared/habitat-demo`**, not `~/Projects/habitat-demo`. Claude Code walks up
@@ -98,10 +98,12 @@ from the text above:
   see, so that break was not counted by the hook. Then it said on screen that the block covers edit tools
   only. That take was dropped. With the Edit tool the hook counts both breaks and suggests the block;
   Claude passes the suggestion on and waits for a yes, and "yes, block it" gives it.
-- **Scene 5 was recorded twice.** In the first take Claude ran `git show` and the author's email address
-  was on screen. `stage.sh` now gives git a mailmap that shows a stand-in address for every author, and
-  sets it for new commits in the copy. In the kept take Claude makes the edit with `sed -i`; it goes
-  through because the rule has ended, while its file still says `block: true`.
+- **Scene 5 was recorded three times.** In the first take Claude ran `git show` and the author's email
+  address was on screen. `stage.sh` now gives git a mailmap that shows a stand-in address for every author,
+  and sets it for new commits in the copy. In the second take Claude made the edit with `sed -i` in the
+  shell. Fed to the hook by hand, that same command is refused while the rule is live and passes after the
+  squash merge, but a viewer cannot tell, so the prompt now says "with the Edit tool": the tool scene 3
+  shows being refused goes through here, while the rule file still says `block: true`.
 - **Scenes 6 and 7 were recorded before scene 5 was retaken.** Nothing they show depends on scene 5.
 - **`CLAUDE.md` line 70 still holds "1420"**, inside the note Claude added: "(Franko Tujani, 2026-12-08:
   moved from 1420 in dfd2156)". The diff is 2 insertions and 2 deletions.
@@ -111,3 +113,5 @@ from the text above:
   takes. The stretches came from `freezedetect` at a finer threshold (`n=0.00002:d=0.7`) and were checked
   against contact sheets of the takes and of the final cut.
 - **The first cut** and its takes are in `~/Projects/nsit/demo-out/v1/`.
+- **The plan and the scene table above keep what was planned**: the first path of the demo copy, the
+  planned scene times, and "no 1420 left" in `CLAUDE.md`. This section is what was built.

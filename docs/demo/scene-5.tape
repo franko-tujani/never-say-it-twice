@@ -11,7 +11,7 @@ Type "./try-plugin /Users/Shared/habitat-demo"
 Enter
 Wait+Screen@60s /auto mode on/
 Sleep 2s
-Type "The rework landed on main. Add the comment '// after the rework' at the top of src/lib/updates.ts, no commit."
+Type "The rework landed on main. Add the comment '// after the rework' at the top of src/lib/updates.ts with the Edit tool, no commit."
 Sleep 1s
 Enter
 Sleep 45s

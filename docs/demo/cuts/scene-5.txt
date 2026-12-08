@@ -1,18 +1,18 @@
 # start end speed  # what is on screen. Stretches not listed are cut (waiting, the tape's sleeps).
 0.90 3.30 2       # shell: switch to main
-5.30 10.60 3      # shell: squash merge of the rework, back to work/demo
-10.60 11.80 1     # hold
-13.50 17.60 2.5   # launch
-17.60 22.60 3.3   # type the edit ask
-25.00 36.80 6     # wait
-37.70 42.20 1     # hold: the edit went through; the ended rule is proposed for deletion
-67.80 68.40 1     # yes
-69.20 74.20 3     # wait
-74.90 77.90 1     # hold: the rule file is deleted (it still said block: true)
-97.40 99.50 1.5   # type the port correction
-101.60 107.70 3.5 # wait
-109.20 111.20 1   # hold: the proposal to fix both lines in place
-144.70 149.10 2.5 # yes, the lines are replaced
-150.10 152.10 1   # hold
-174.40 177.00 2   # !git diff --stat
-178.10 181.60 1   # hold: 2 insertions, 2 deletions
+5.30 10.90 3      # shell: squash merge of the rework, back to work/demo
+10.90 12.10 1     # hold
+13.70 17.90 2.5   # launch
+17.90 24.00 4     # type the edit ask
+25.00 32.50 4     # wait
+33.50 38.00 1     # hold: the Edit tool went through; the ended rule is proposed for deletion
+70.20 70.90 1     # yes
+70.90 75.50 2.5   # wait
+76.40 79.40 1     # hold: the rule file is deleted (it still said block: true)
+98.80 101.00 1.5  # type the port correction
+103.10 109.50 3.5 # wait
+110.80 112.80 1   # hold: the proposal to fix both lines in place
+147.40 153.50 3.5 # yes, the lines are replaced
+153.50 155.50 1   # hold
+175.80 178.10 2   # !git diff --stat
+180.00 183.50 1   # hold: 2 insertions, 2 deletions
