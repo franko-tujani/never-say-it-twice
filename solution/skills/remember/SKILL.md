@@ -206,7 +206,8 @@ pasted error output. Finish what the person asked first; the proposal is the las
 - **"this broke rule <slug>"**: undo the change unless the person asked for it. The count is already
   updated. If they did ask for it, the rule may be out of date: read the rule file, then ask once
   whether it still holds (step 2).
-- **"Propose to the person turning this rule into a block"**: see "Blocks".
+- **"Propose to the person turning this rule into a block"**: see "Blocks". Propose it in that same reply,
+  also when the person asked for those edits themselves: the yes or no is theirs.
 - **"before this command, a project rule applies"** (a command held once): this is a rule from
   `.claude/learned/` reaching you at its moment. Do what it asks, then run the command again; it is
   held once per session, not blocked. If the person asked for it this way, just run it again.
