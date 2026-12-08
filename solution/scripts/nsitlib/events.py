@@ -19,6 +19,7 @@ Handler = Callable[[dict, Path], Optional[dict]]
 
 
 ON_LINE = ("nsit is on: when the person states a decision, correction or reason worth keeping, "
+           "says a kept rule was broken, or a command turns out to be the wrong one for this project and you find the one that works, "
            "follow the remember skill. /nsit:rules lists what is kept.")
 
 

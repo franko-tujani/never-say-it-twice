@@ -56,6 +56,12 @@ class SessionStartStaleTest(unittest.TestCase):
         files["Makefile"] += "deploy:\n\techo go\n"
         self.assertNotIn("Stale:", start(self, make_project(self, files)))
 
+    def test_command_a_rule_forbids_may_not_exist(self):
+        # "Run make unit, not make test": the target the rule forbids is allowed to be missing
+        files = {".claude/rules/r.md": rule('commands: ["make test*"]\nbreaks-if: { run: ["make test*"] }'),
+                 "Makefile": "unit:\n\techo hi\n"}
+        self.assertNotIn("Stale:", start(self, make_project(self, files)))
+
     def test_claude_md_bun_script_removed(self):
         p = make_project(self, {"CLAUDE.md": "```bash\nbun run check   # types\n```\n",
                                 "package.json": '{"scripts": {"test": "x"}}'})

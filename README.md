@@ -11,15 +11,15 @@ Everything it learns sits in the project's own files, in plain text, under git. 
 | Remember what was agreed, and why | When you state a decision in passing, Claude proposes it as a rule in one line; on your typed yes it writes a rule file with `said-by`, `said-on` and a `Why:` line. If you send the same short reply (2 to 6 words) twice in a session ("yes, open it"), Claude decides whether it was an approval and proposes keeping it as a rule. |
 | Know when a rule stops applying | A rule can carry `until:` (a date, a branch merged, a path existing or gone). Each session start lists rules that ended and lines or rules that point at files, scripts or make targets that no longer exist. |
 | Apply a rule only where it belongs | File rules go in `.claude/rules/` with `paths:`, which Claude Code loads by itself. Command rules go in `.claude/learned/`, which Claude Code never loads; the plugin shows them just before a matching Bash command, once per session. |
-| Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. |
+| Learn from what went wrong | Failed Bash commands are noted for the session. When a command doing the same task then works (`npm test` failed, `bun run test` worked), or the same one fails twice, Claude is asked to find out how the project does it and propose a rule. Claude also proposes one when it sees this itself: a piped command (`make test \| tail`) hides its exit code from the hooks. The rule is global, so the next session knows the command before it picks one. |
 | Keep the instructions clean | A correction replaces the line it corrects. Session start flags near-duplicate lines, a `CLAUDE.md` over 200 lines, and rule files it can't read. |
-| Stop a rule being broken again | A rule with `breaks-if:` counts its breaks. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
+| Stop a rule being broken again | A rule with `breaks-if:` counts its breaks, and a correction from you counts one too. At the second, Claude proposes a block; once you say yes, the action is refused before it runs. |
 
 ### Extensions
 
 - **Repeated failures across sessions.** A Bash command (by its scrubbed fingerprint) that fails in 3 sessions, with no rule whose `commands` covers it, gets one note in that session asking Claude to find out how the project does it and propose a rule. When the same command later works, its count is cleared, so an ordinary red-then-green test run never adds up.
 - **Retiring unused rules.** Once 20 sessions have been counted, session start lists under **Unused** each scoped rule (with `paths` or `commands`) said at least 14 days ago that hasn't been used in the last 20 sessions; Claude proposes deleting it. A use is Claude Code loading a `.claude/rules/` file, a reminder before a command, a block that denies, or a counted break. Only a new or cleared session counts, not a resume or a compaction.
-- **Rules with checks.** When code can check a rule, the proposal names the check and one yes covers both. A team convention goes into the project's own tooling (a rules file, a linter config, a convention test, a CI grep) and the rule file gets `backed-by: "<file>"`. A rule with no fitting tool, with `until`, or an agent-only rule about text a glob can't say gets a Python check file, `.claude/checks/<slug>.py`, that judges the lines an edit adds. The proposal shows its `test` body. Check files are scanned first, run in a child process with a 2 s limit, and may import only `re`. `/nsit:rules` shows the Check column, and Ended or Unused items name the check so it goes with the rule.
+- **Rules with checks.** A remark gets the plain rule. A check comes when the rule has been broken twice, or when you ask for one ("enforce it"): the proposal names it and one yes covers both. A team convention's check goes into the project's own tooling (a rules file, a linter config, a convention test, a CI grep) and the rule file gets `backed-by: "<file>"`. A rule with no fitting tool, with `until`, or an agent-only rule about text a glob can't say gets a Python check file, `.claude/checks/<slug>.py`, that judges the lines an edit adds. The proposal shows its `test` body. Check files are scanned first, run in a child process with a 2 s limit, and may import only `re`. `/nsit:rules` shows the Check column, and Ended or Unused items name the check so it goes with the rule.
 
 No rule or CLAUDE.md line is written without your yes. The hooks do update `broken:` counts and session state on their own. Session-start findings come as one proposal, not a stream of messages.
 
@@ -76,7 +76,7 @@ Leave the checkout page alone until the redesign branch is merged.
 Why: the redesign rewrites it; edits now mean merge conflicts.
 ```
 
-- **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/`; neither → `.claude/rules/` with no `paths`, loaded in every session.
+- **Folder:** has `paths` → `.claude/rules/`; no `paths` but `commands` → `.claude/learned/` (a how-to rule from a failed command is global instead); neither → `.claude/rules/` with no `paths`, loaded in every session.
 - `paths` is the only field Claude Code reads; the rest are the plugin's own. `paths` is written as a block list, the form Claude Code documents for rule files.
 - `commands`: globs on Bash commands. Before a matching command the rule's text and why are added to Claude's context, once per session. Moments are written as commands ("before committing" → `git commit*`). Compound and env-prefixed commands (`cd web && npm test`, `CI=1 npm test`) match on the inner command.
 - `breaks-if`: `{ run: [globs], edit: [globs], check: "<slug>.py" }`. Optional; some rules can't be checked by a script. `check` names a file in `.claude/checks/` and needs `edit`. `backed-by` is the project file that holds a team rule's check.
@@ -145,7 +145,7 @@ try-plugin, check            the challenge kit's helpers
 cd solution && python3 -m unittest discover -s tests -v
 ```
 
-197 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
+202 tests, standard library only. Most run the real `nsit.py` with hook JSON on stdin against a throwaway git project in a temp folder; unit tests cover the header parser, matching, the secret patterns, the check-file scan, the added-lines diff and fail-open.
 
 ## More
 
