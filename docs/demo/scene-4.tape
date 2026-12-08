@@ -1,7 +1,7 @@
 # Scene 4, Learn: bun is not on the plain shell's PATH; the working command becomes a rule and the next session uses it first.
 Source docs/demo/common.tape
 Hide
-Type "./try-plugin ~/Projects/habitat-demo"
+Type "./try-plugin /Users/Shared/habitat-demo"
 Enter
 Wait+Screen@60s /auto mode on/
 Show

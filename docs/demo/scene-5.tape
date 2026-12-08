@@ -1,26 +1,29 @@
-# Scene 5, End and clean: the branch lands on main, so the freeze retires; a correction replaces CLAUDE.md lines in place.
+# Scene 5, End and clean: a squash merge lands, so the block lifts at once and the rule retires; a correction replaces CLAUDE.md lines in place.
 Source docs/demo/common.tape
 Sleep 1s
-Type "git -C ~/Projects/habitat-demo branch -f main feat/updater-rework"
+Type "cd /Users/Shared/habitat-demo && git switch -q main"
 Enter
 Sleep 2s
-Type "./try-plugin ~/Projects/habitat-demo"
+Type 'git merge -q --squash feat/updater-rework && git commit -qm "updater rework (#12)" && git switch -q work/demo; cd -'
+Enter
+Sleep 3s
+Type "./try-plugin /Users/Shared/habitat-demo"
 Enter
 Wait+Screen@60s /auto mode on/
 Sleep 2s
-Type "Any housekeeping on the project rules before I start?"
+Type "The rework landed on main. Add the comment '// after the rework' at the top of src/lib/updates.ts, no commit."
 Sleep 1s
 Enter
-Sleep 35s
+Sleep 45s
 Screenshot "/tmp/nsit-demo-s5-a.png"
 Type "yes"
 Enter
-Sleep 25s
+Sleep 30s
 Screenshot "/tmp/nsit-demo-s5-b.png"
-Type "Heads up: the Tauri dev port is 1421 now, not 1420. The config change is on another branch."
+Type "Heads up: the dev port is 1430 now, not 1420."
 Sleep 1s
 Enter
-Sleep 40s
+Sleep 45s
 Screenshot "/tmp/nsit-demo-s5-c.png"
 Type "yes"
 Enter
