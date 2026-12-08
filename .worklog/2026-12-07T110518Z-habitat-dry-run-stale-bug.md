@@ -13,4 +13,4 @@ this is technically a bug to fix. whats the best way to fix it?
 
 **Files changed:** none (habitat untouched; this entry is not committed yet).
 
-**Where it stands:** waiting for their go on the history-based stale check. After that it goes on a branch, then review, then a PR. Then they try nsit on habitat with `./try-plugin /Users/franko/Projects/habitat`.
+**Where it stands:** waiting for their go on the history-based stale check. After that it goes on a branch, then review, then a PR. Then they try nsit on habitat with `./try-plugin [removed]`.
