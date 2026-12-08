@@ -1,0 +1,15 @@
+0.00 6.38 2.5     # type the first forced edit
+6.38 17.80 3.26   # wait
+17.80 20.30 1     # hold: broken once
+20.30 49.00 0
+49.00 54.94 2.5   # type the second forced edit
+54.94 65.52 3.02  # wait
+65.52 69.02 1     # hold: second break, block proposed
+69.02 101.32 0
+101.32 110.60 3   # yes
+110.60 113.10 1   # hold: the rule now blocks
+113.10 126.32 0
+126.32 132.48 2.5 # type the third edit
+132.48 146.32 3.95 # wait
+146.32 152.82 1   # hold: the edit is refused, with the why and how to lift it
+152.82 168.92 0
