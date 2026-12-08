@@ -14,12 +14,17 @@ class HealthyProjectsStayQuietTest(unittest.TestCase):
             "# App", "- Dev server: `cd web && npm run dev`", "- Tests: `cd web && npm test`",
             "- All packages: `pnpm run -r build` and `pnpm -r build`", "- One package: `yarn workspace web dev`",
             "- Housekeeping: `pnpm outdated`, `pnpm audit`, `yarn info react`, `pnpm store prune`",
-            "- API: `npm start -w api`", ""])
+            "- API: `npm start -w api`", "- Or just `npm start` (npm falls back to `node server.js`)", ""])
         p = make_project(self, {
             "CLAUDE.md": claude,
             "package.json": '{"workspaces": ["web", "api"], "scripts": {"lint": "x"}}',
             "web/package.json": '{"scripts": {"dev": "x", "test": "x", "build": "x"}}',
             "api/package.json": '{"scripts": {"start": "x", "build": "x"}}'})
+        self.assertNotIn("Stale:", start(self, p))
+
+    def test_a_rule_command_that_runs_in_a_subfolder(self):
+        p = make_project(self, {"backend/manage.py": "x",
+                                ".claude/learned/migrate.md": rule('commands: ["cd backend && python3 manage.py migrate*"]')})
         self.assertNotIn("Stale:", start(self, p))
 
     def test_a_script_no_package_has_is_still_stale(self):

@@ -136,7 +136,7 @@ def ended(rule: Rule, root: Path, today: date) -> Optional[str]:
 
 MAX_WALKED_FILES = 20000
 NODE_MANAGERS = ("npm", "pnpm", "yarn", "bun")
-NODE_SHORTCUTS = ("test", "start", "build")
+NODE_SHORTCUTS = ("test", "build")  # not `start`: with no start script npm runs `node server.js`
 # The package managers' own subcommands: `pnpm outdated` runs no script.
 NODE_BUILTINS = {"install", "add", "remove", "i", "ci", "exec", "dlx", "x", "why", "publish",
                  "init", "create", "update", "upgrade", "link", "unlink", "outdated", "audit", "store",
@@ -288,6 +288,8 @@ def stale_rule(rule: Rule, root: Path, files: Optional[List[str]] = None) -> Lis
         if entry in rule.breaks_run:
             continue
         for segment in command_segments(entry):
+            if segment.split()[:1] == ["cd"]:
+                break  # what follows runs in another folder: its files and scripts are not judged from here
             reason = _stale_segment(segment, root)
             if reason:
                 reasons.append(reason)
