@@ -47,7 +47,10 @@ class ListCliTest(unittest.TestCase):
                                     "until: { date: 2020-01-01 }\n---\nOld rule.\n",
             ".claude/rules/global.md": "Explain the why in commit messages.\n",
             ".claude/rules/broken-header.md": "---\npaths: [\"src/**\"\n---\nBad.\n",
+            "lib/gone.ts": "",
         })
+        for args in (["rm", "-q", "-r", "lib"], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "drop lib"]):
+            subprocess.run(["git", *args], cwd=str(project), check=True, capture_output=True)  # lib/ was there once
         code, out, _ = run_cli(["list"], project, self.data)
         self.assertEqual(code, 0)
         rows = self.rows(out)

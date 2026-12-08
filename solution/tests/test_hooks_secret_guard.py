@@ -104,7 +104,7 @@ class SecretGuardTest(unittest.TestCase):
             self.hook("PostToolUseFailure", "Bash", {"command": command},
                       {"error": "rejected %s" % commented})
         session = (self.data / "sessions" / "s1.json").read_text(encoding="utf-8")
-        self.assertIn('"err": "rejected [secret]"', session)
+        self.assertNotIn("rejected", session)  # no error output is kept at all
         for path in [p for p in self.data.rglob("*") if p.is_file()]:
             text = path.read_text(encoding="utf-8")
             for secret in (user_password, header_key, ssh_password, body_value, commented):

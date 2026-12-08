@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .checkfiles import CHECKS_DIR, added_lines, candidate_lines, run_check, text_after
-from .checks import housekeeping, today
+from .checks import ended, housekeeping, today
 from .hookio import context, data_dir, deny, log_error
-from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
+from .match import bash_written_paths, command_matches, command_segments, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
-from .secrets import find_secret, is_instruction_file, scrub
+from .secrets import find_secret, is_instruction_file, names_env_file, scrub
 from .state import (ProjectState, SessionState, count_session, fingerprint, prune_sessions, record_hit,
-                    safe_session_id, task_word)
+                    safe_session_id, task_word, text_key)
 
 Handler = Callable[[dict, Path], Optional[dict]]
 
@@ -72,7 +72,21 @@ def _broken_rules(payload: dict, root: Path) -> List[Rule]:
     cwd = payload.get("cwd")
     cwd_path = Path(cwd) if isinstance(cwd, str) and cwd else None
     return [r for r in load_rules(root)[0]
-            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root, cwd_path)]
+            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root, cwd_path)
+            and not _over(r, root)]
+
+
+def _over(rule: Rule, root: Path) -> bool:
+    """True when the rule's `until` is met: it no longer blocks, counts or reminds; session start lists it."""
+    return bool(rule.until) and ended(rule, root, today(), for_sure=True) is not None
+
+
+def _bookkeep(action: Callable[[], None], what: str) -> None:
+    """Run a state update; when state can't be written, the deny or reminder it belongs to still goes out."""
+    try:
+        action()
+    except Exception as exc:
+        log_error(exc, what)
 
 
 def _blocked_reason(rule: Rule) -> str:
@@ -105,7 +119,8 @@ def _check_hits(payload: dict, root: Path) -> List[Tuple[Rule, int]]:
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or rel.startswith(".claude/"):
         return []
-    rules = [r for r in load_rules(root)[0] if r.breaks_check and path_matches(r.breaks_edit, rel)]
+    rules = [r for r in load_rules(root)[0]
+             if r.breaks_check and path_matches(r.breaks_edit, rel) and not _over(r, root)]
     if not rules:
         return []
     current: Optional[str]
@@ -144,15 +159,39 @@ def _reminder(rule: Rule) -> str:
     return text
 
 
+def _held_reason(texts: List[str]) -> str:
+    """The deny that holds a command once, for a rule in .claude/learned/. Claude Code never loads that
+    folder, and context added to a tool call arrives with the command already running, too late for
+    "run the linter before committing". The rule is marked shown, so the same command then runs."""
+    return ("nsit: before this command, a project rule applies (shown once per session).\n%s\n"
+            "Do what it asks first. If that is done, or the person asked for it this way, "
+            "run the command again." % "\n\n".join(texts))
+
+
 def _command_reminders(payload: dict, root: Path) -> List[Rule]:
     """Rules scoped to this Bash command that this session has not been reminded of yet."""
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if payload.get("tool_name") != "Bash" or not isinstance(command, str) or not command.strip():
         return []
-    state = SessionState.load(data_dir(), payload.get("session_id"))
+    try:
+        shown = SessionState.load(data_dir(), payload.get("session_id")).shown
+    except Exception as exc:  # no state: remind anyway
+        log_error(exc, "reminder state")
+        shown = set()
     return [r for r in load_rules(root)[0]
-            if r.commands and r.slug not in state.shown and command_matches(r.commands, command)]
+            if r.commands and r.slug not in shown and command_matches(r.commands, command)
+            and not _over(r, root)]
+
+
+def _marked_shown(payload: dict, rules: List[Rule]) -> bool:
+    """Mark the rules shown for this session; False when session state can't be written."""
+    try:
+        _mark_shown(payload, rules)
+        return True
+    except Exception as exc:
+        log_error(exc, "reminder shown")
+        return False
 
 
 def _mark_shown(payload: dict, rules: List[Rule]) -> None:
@@ -194,6 +233,8 @@ def _secret_in_instruction_file(payload: dict, root: Path) -> Optional[str]:
         if not any(is_instruction_file(rel) for rel in bash_written_paths(command, root, cwd_path)):
             return None
         label = find_secret(command, root)
+        if label is None and any(names_env_file(segment) for segment in command_segments(command)):
+            label = "the contents of an .env file"
         return _secret_reason(label) if label else None
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or not is_instruction_file(rel):
@@ -212,14 +253,16 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
         blocking = [r for r in _broken_rules(payload, root) if r.block]
         if blocking:
             deny_reason = _blocked_reason(blocking[0])
-            record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug])  # a working block is a use
+            # a working block is a use
+            _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [blocking[0].slug]), "block hit")
     if not deny_reason:
         try:
             hits = _check_hits(payload, root)
             blocked = [(r, n) for r, n in hits if r.block]
             if blocked:
                 deny_reason = _with_line(_blocked_reason(blocked[0][0]), blocked[0][1])
-                record_hit(ProjectState.load(data_dir(), root), [blocked[0][0].slug])
+                _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [blocked[0][0].slug]),
+                          "check block hit")
             elif hits and isinstance(payload.get("tool_use_id"), str):
                 state = SessionState.load(data_dir(), payload.get("session_id"))
                 state.checks[payload["tool_use_id"]] = [[r.slug, n] for r, n in hits]
@@ -229,9 +272,14 @@ def _pre_tool_use(payload: dict, root: Path) -> Optional[dict]:
     if not deny_reason:
         reminders = _command_reminders(payload, root)
         if reminders:
-            contexts += [_reminder(r) for r in reminders]
-            _mark_shown(payload, reminders)
-            record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders])
+            texts = [_reminder(r) for r in reminders]
+            # hold only when the hold can be remembered: one that can't be marked shown would repeat forever
+            if _marked_shown(payload, reminders) and any(r.rel.startswith(".claude/learned/") for r in reminders):
+                deny_reason = _held_reason(texts)
+            else:
+                contexts += texts
+            _bookkeep(lambda: record_hit(ProjectState.load(data_dir(), root), [r.slug for r in reminders]),
+                      "reminder hit")
     return _output("PreToolUse", contexts, deny_reason)
 
 
@@ -243,31 +291,25 @@ def _bash_command(payload: dict) -> Optional[str]:
     return command
 
 
-def _first_line(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "")
-
-
 def _post_tool_use_failure(payload: dict, root: Path) -> Optional[dict]:
     command = _bash_command(payload)
     if command is None:
         return None
     safe = scrub(command, root)
     fp = fingerprint(safe)
-    error = payload.get("error")
-    if not isinstance(error, str) or not error.strip():
-        error = str(payload.get("tool_response", ""))
+    key = text_key(fp)
     state = SessionState.load(data_dir(), payload.get("session_id"))
-    entry = next((f for f in state.failures if f.get("fp") == fp and not f.get("resolved")), None)
+    entry = next((f for f in state.failures if f.get("key") == key and not f.get("resolved")), None)
     if entry is None:
-        state.failures.append({"fp": fp, "cmd": safe[:200],
-                               "err": scrub(_first_line(error), root)[:200], "count": 1, "resolved": False})
+        # hashes only: no word of the command and none of its error output is kept
+        state.failures.append({"key": key, "task": text_key(task_word(fp)), "count": 1, "resolved": False})
     else:
         entry["count"] = entry.get("count", 1) + 1
     cross = _cross_session_note(payload, root, fp, state)
     state.save()
     if cross:
         return _output("PostToolUseFailure", [cross], None)
-    if entry is not None and entry["count"] == 2 and "fail:" + fp not in state.shown:
+    if entry is not None and entry["count"] == 2 and "fail:" + key not in state.shown:
         return _output("PostToolUseFailure", [
             "nsit: `%s` keeps failing. Find out how this project does it, "
             "then propose a rule (remember skill)." % safe[:200]], None)
@@ -284,11 +326,12 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
         return None
     session = safe_session_id(payload.get("session_id"))
     project = ProjectState.load(data_dir(), root)
-    entry = project.counts.get("fail:" + fp)
+    counter = "fail:" + text_key(fp)  # the fingerprint's hash: the counter outlives the session
+    entry = project.counts.get(counter)
     changed = False
     if not isinstance(entry, dict) or not isinstance(entry.get("n"), int) or isinstance(entry.get("n"), bool):
         entry = {"n": 0, "last": ""}
-        project.counts["fail:" + fp] = entry
+        project.counts[counter] = entry
         changed = True
     if entry.get("last") != session:
         entry["n"] += 1
@@ -296,11 +339,11 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
         changed = True
     if changed:
         project.save()
-    if entry["n"] < CROSS_SESSION_FAILURES or "fail:" + fp in state.shown:
+    if entry["n"] < CROSS_SESSION_FAILURES or counter in state.shown:
         return None
     if any(command_matches(rule.commands, fp) for rule in load_rules(root)[0] if rule.commands):
         return None
-    state.shown.add("fail:" + fp)
+    state.shown.add(counter)
     return ("nsit: `%s` has failed in %d sessions. Find out how the project does it, "
             "then propose a rule (remember skill)." % (fp, entry["n"]))
 
@@ -308,7 +351,7 @@ def _cross_session_note(payload: dict, root: Path, fp: str, state: SessionState)
 def _forget_failures(root: Path, fp: str) -> None:
     """The command works again: its sessions with failures stop counting towards the note."""
     project = ProjectState.load(data_dir(), root)
-    if project.counts.pop("fail:" + fp, None) is not None:
+    if project.counts.pop("fail:" + text_key(fp), None) is not None:
         project.save()
 
 
@@ -320,24 +363,25 @@ def _fix_note(payload: dict, root: Path) -> Optional[str]:
     safe = scrub(command, root)
     fp = fingerprint(safe)
     task = task_word(fp)
+    key = text_key(fp)
     state = SessionState.load(data_dir(), payload.get("session_id"))
     changed = False
     for failure in state.failures:
-        failed_fp = failure.get("fp", "")
         if failure.get("resolved"):
             continue
-        if failed_fp == fp:
+        if failure.get("key") == key:
             failure["resolved"] = True  # the same command passed on retry: nothing to learn
             changed = True
             _forget_failures(root, fp)
             continue
         # the same job done another way (`npm test` -> `bun run test`), not just the same program
-        if not task or task_word(failed_fp) != task:
+        if not task or failure.get("task") != text_key(task):
             continue
         failure["resolved"] = True
         state.save()
-        return ("nsit: earlier `%s` failed and `%s` worked. If that's how this project works, "
-                "propose a rule (remember skill)." % (failure.get("cmd", ""), safe[:200]))
+        # the failed command's words were never kept; Claude has them in this session's context
+        return ("nsit: an earlier `%s` command failed and `%s` worked. If that's how this project works, "
+                "propose a rule (remember skill)." % (task, safe[:200]))
     if changed:
         state.save()
     return None

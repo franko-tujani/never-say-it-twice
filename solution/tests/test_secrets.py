@@ -35,7 +35,7 @@ UNMATCHED = [
     "author=" + "franko",
     "primary_" + "key=" + "id",
     "monkey=" + "banana",
-    "db_" + "password=" + "hunter2x",
+    "db_" + "password=" + "hunter2x",  # lowercase and short: reads like a word, not a key
     "API_" + "KEY=" + "abc",
     "TIMEOUT_" + "TOKEN=" + "123456789",
 ]

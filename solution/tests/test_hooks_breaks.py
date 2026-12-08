@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 
 from tests import support
@@ -32,6 +33,11 @@ class BreaksTest(unittest.TestCase):
     def setUp(self):
         self.project = support.make_project(self, {RULE_PATH: RULE, "src/checkout/page.ts": "x"})
         self.data = support.temp_dir(self)
+        # the branch the rule waits for exists and has work of its own, so the rule is live
+        for args in (["checkout", "-q", "-b", "redesign"],
+                     ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "redesign work"],
+                     ["checkout", "-q", "main"]):
+            subprocess.run(["git", *args], cwd=str(self.project), check=True, capture_output=True)
 
     def hook(self, event, tool, tool_input):
         payload = {"session_id": "s1", "hook_event_name": event, "tool_name": tool,
