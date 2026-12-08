@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .checkfiles import CHECKS_DIR, added_lines, candidate_lines, run_check, text_after
-from .checks import housekeeping, today
+from .checks import ended, housekeeping, today
 from .hookio import context, data_dir, deny, log_error
 from .match import bash_written_paths, command_matches, edited_path, path_matches, rel_to_root
 from .rules import Rule, bump_broken, load_rules
@@ -72,7 +72,13 @@ def _broken_rules(payload: dict, root: Path) -> List[Rule]:
     cwd = payload.get("cwd")
     cwd_path = Path(cwd) if isinstance(cwd, str) and cwd else None
     return [r for r in load_rules(root)[0]
-            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root, cwd_path)]
+            if (r.breaks_run or r.breaks_edit) and rule_broken_by(r, tool_name, tool_input, root, cwd_path)
+            and not _over(r, root)]
+
+
+def _over(rule: Rule, root: Path) -> bool:
+    """True when the rule's `until` is met: it no longer blocks, counts or reminds; session start lists it."""
+    return bool(rule.until) and ended(rule, root, today()) is not None
 
 
 def _blocked_reason(rule: Rule) -> str:
@@ -105,7 +111,8 @@ def _check_hits(payload: dict, root: Path) -> List[Tuple[Rule, int]]:
     rel = edited_path(tool_name, tool_input, root)
     if rel is None or rel.startswith(".claude/"):
         return []
-    rules = [r for r in load_rules(root)[0] if r.breaks_check and path_matches(r.breaks_edit, rel)]
+    rules = [r for r in load_rules(root)[0]
+             if r.breaks_check and path_matches(r.breaks_edit, rel) and not _over(r, root)]
     if not rules:
         return []
     current: Optional[str]
@@ -152,7 +159,8 @@ def _command_reminders(payload: dict, root: Path) -> List[Rule]:
         return []
     state = SessionState.load(data_dir(), payload.get("session_id"))
     return [r for r in load_rules(root)[0]
-            if r.commands and r.slug not in state.shown and command_matches(r.commands, command)]
+            if r.commands and r.slug not in state.shown and command_matches(r.commands, command)
+            and not _over(r, root)]
 
 
 def _mark_shown(payload: dict, rules: List[Rule]) -> None:

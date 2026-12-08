@@ -80,12 +80,12 @@ class BashWrittenPathsTests(unittest.TestCase):
             ("echo a || echo b > out.txt", ["out.txt"]),
             ("cmd &> all.log", ["all.log"]),
             ("cmd 1>out.log", ["out.log"]),
-            ("cp src/a.py src/b.py", ["src/a.py", "src/b.py"]),
+            ("cp src/a.py src/b.py", ["src/b.py"]),
             ("echo x | tee -a src/checkout/log.txt", ["src/checkout/log.txt"]),
             ("chmod 644 src/a.py", ["src/a.py"]),
             ("truncate -s 0 src/a.py", ["src/a.py"]),
             ("mv src/a.py src/b.py", ["src/a.py", "src/b.py"]),
-            ("git mv src/a.py src/b.py", []),
+            ("git mv src/a.py src/b.py", ["src/a.py", "src/b.py"]),
             ("echo 'unterminated >> src/a.py", []),
         ]
         for command, expected in rows:
