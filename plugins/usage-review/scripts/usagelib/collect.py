@@ -110,6 +110,7 @@ def _rfc3339(t: datetime) -> str:
 def collect(claude_dir: Path, since: datetime) -> Report:
     """Count every hook and skill in the window from since."""
     c = _Collector(Path(claude_dir), since)
+    c.read_owners()
     c.read_settings()
     recs = c.read_transcripts()
     c.count_transcripts(recs)
@@ -138,6 +139,7 @@ class _Collector:
         self.settings: List[_Hook] = []
         self.plugins: List[_Hook] = []
         self.by_key: Dict[str, _Hook] = {}   # in the order the rows were made
+        self.owners: Dict[str, str] = {}     # a rule -> text its hook's program contains
         self.events: List[_Event] = []
         self.unread = {"records": 0, "files": 0}
 
@@ -154,6 +156,21 @@ class _Collector:
         if bad > 0:
             self.unread["records"] += bad
             self.unread["files"] += 1
+
+    def read_owners(self) -> None:
+        """usage/owners.json: for a rule not named after its hook, the text to look for instead."""
+        path = self.dir / "usage" / "owners.json"
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            return
+        try:
+            owners = json.loads(data.decode("utf-8", "replace"))
+        except (ValueError, RecursionError) as e:
+            raise ReadError("%s: %s" % (path, e))
+        if not isinstance(owners, dict) or not all(isinstance(v, str) for v in owners.values()):
+            raise ReadError("%s: want an object of rule to text, as in {\"my-rule\": \"my-hook\"}" % path)
+        self.owners = owners
 
     def read_settings(self) -> None:
         """The user's hooks: one row per event, matcher and program."""
@@ -251,10 +268,16 @@ class _Collector:
         return h
 
     def blocked(self, r: Record) -> _Hook:
-        """The hook a refusal or Stop block goes to."""
+        """The hook a refusal or Stop block goes to: the one its command names; else the one hook whose
+        program contains the rule's name, or the text owners.json gives for the rule; else the only
+        hook it could be; else an unattributed row."""
         if r.command:
             return self.owner(r)
         cands = [h for h in self.settings + self.plugins if h.event == r.event and matches(h.matcher, r.tool)]
+        needle = self.owners.get(r.rule, r.rule)
+        owned = [h for h in cands if needle and needle in h.program]
+        if len(owned) == 1:
+            return owned[0]
         if len(cands) == 1:
             return cands[0]
         name = r.event + ":" + r.tool if r.tool else r.event

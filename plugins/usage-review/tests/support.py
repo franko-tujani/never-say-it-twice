@@ -76,3 +76,17 @@ def write_transcript(claude: Path, session: str, lines: List[dict]) -> Path:
         out.append(json.dumps(full))
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     return path
+
+
+def hook_success(hook_name: str, command: str) -> dict:
+    """A transcript line for a hook that ran, as Claude Code writes it."""
+    return {"type": "attachment", "attachment": {
+        "type": "hook_success", "hookName": hook_name, "hookEvent": hook_name.split(":")[0],
+        "command": command, "exitCode": 0, "durationMs": 50}}
+
+
+def refusal(text: str) -> dict:
+    """A transcript line for a tool call a hook refused with this text."""
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": text}]},
+        "permissionDecision": {"decision": "reject", "source": "hook"}}
