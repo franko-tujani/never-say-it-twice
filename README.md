@@ -22,6 +22,16 @@ Gives Claude a project memory: scoped rules with who, when and why, that retire 
 
 [plugins/nsit/README.md](plugins/nsit/README.md) says what it does and what it stores.
 
+## usage-review
+
+Counts how often your Claude Code hooks and skills ran, blocked, failed and were overridden, and proposes what to change. It reads the transcripts Claude Code already keeps, and changes nothing.
+
+```
+/plugin install usage-review@never-say-it-twice
+```
+
+[plugins/usage-review/README.md](plugins/usage-review/README.md) says what it counts, and how your own hooks can report to it.
+
 ## Contributing
 
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests, try a plugin on a throwaway project, and what a change needs. Design records are in [docs/design/](docs/design/README.md), changes per version in [CHANGELOG.md](CHANGELOG.md).

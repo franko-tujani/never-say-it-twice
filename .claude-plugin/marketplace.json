@@ -11,6 +11,11 @@
       "name": "nsit",
       "source": "./plugins/nsit",
       "description": "Gives Claude a project memory: scoped rules with who, when and why, that retire themselves and turn into blocks when broken."
+    },
+    {
+      "name": "usage-review",
+      "source": "./plugins/usage-review",
+      "description": "Counts how often your Claude Code hooks and skills ran, blocked, failed and were overridden, and proposes what to change."
     }
   ]
 }
