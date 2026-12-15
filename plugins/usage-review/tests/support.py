@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+PLUGIN = Path(__file__).resolve().parent.parent
+SCRIPTS = PLUGIN / "scripts"
+FIXTURE = PLUGIN / "tests" / "fixture"
+USAGE_PY = SCRIPTS / "usage.py"
+EDIT = "PreToolUse:Edit|Write|MultiEdit|NotebookEdit wf hook pre-edit"
+
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+
+def claude_dir(case: unittest.TestCase, *parts: str) -> Path:
+    """A throwaway Claude folder holding the named parts of tests/fixture, every file modified now."""
+    tmp = tempfile.TemporaryDirectory()
+    case.addCleanup(tmp.cleanup)
+    root = Path(tmp.name)
+    for part in parts:
+        src, dst = FIXTURE / part, root / part
+        if src.is_dir():
+            shutil.copytree(str(src), str(dst))
+        else:
+            shutil.copy(str(src), str(dst))
+    for path in root.rglob("*"):
+        if path.is_file():
+            os.utime(str(path), None)
+    return root
+
+
+def run_usage(args: List[str], claude: Optional[Path],
+              env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str]:
+    """Run the real usage.py; returns (exit code, stdout, stderr)."""
+    full = dict(os.environ)
+    full.pop("CLAUDE_CONFIG_DIR", None)
+    full.update(env or {})
+    cmd = [sys.executable, str(USAGE_PY)] + list(args)
+    if claude is not None:
+        cmd += ["--claude-dir", str(claude)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=full)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def usage_json(case: unittest.TestCase, claude: Path, *args: str) -> dict:
+    code, out, err = run_usage(list(args) + ["--json"], claude)
+    case.assertEqual(code, 0, err)
+    return json.loads(out)
+
+
+def row(case: unittest.TestCase, report: dict, key: str) -> dict:
+    for h in report["hooks"]:
+        if h["key"] == key:
+            return h
+    case.fail("no row %r in %r" % (key, [h["key"] for h in report["hooks"]]))
+    return {}

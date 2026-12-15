@@ -1,0 +1,17 @@
+{
+  "name": "usage-review",
+  "version": "0.1.0",
+  "description": "Counts how often your Claude Code hooks and skills ran, blocked, failed and were overridden, and proposes what to change.",
+  "author": {
+    "name": "Franko Tujani"
+  },
+  "license": "MIT-0",
+  "repository": "https://github.com/franko-tujani/never-say-it-twice",
+  "homepage": "https://github.com/franko-tujani/never-say-it-twice",
+  "keywords": [
+    "hooks",
+    "skills",
+    "usage",
+    "transcripts"
+  ]
+}
