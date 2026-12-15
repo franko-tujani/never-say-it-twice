@@ -1,0 +1,4 @@
+{"time":"2026-12-02T09:00:00Z","hook":"pre-push","repo":"/Users/u/p/app","checks":{"limits":"refused","wf":"pass"},"override":false,"session":"s1","durationMs":120}
+{"time":"2026-12-02T09:05:00Z","hook":"pre-push","repo":"/Users/u/p/app","checks":{"limits":"off","wf":"pass"},"override":true,"reason":"release hotfix","session":"s1","durationMs":80}
+{"time":"2026-12-03T14:00:00Z","hook":"commit-msg","repo":"/Users/u/p/app","checks":{"wf":"pass"},"override":false,"session":"","durationMs":40}
+{"time":"2026-11-01T08:00:00Z","hook":"pre-push","repo":"/Users/u/p/app","checks":{"limits":"refused"},"override":false,"session":"s1","durationMs":90}

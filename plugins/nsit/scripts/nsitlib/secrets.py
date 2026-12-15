@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-# Copied from the `secret_hits` grep in the repo's ./check script. That is POSIX ERE;
-# the only change for Python is [[:space:]] -> \s.
+# The usual token shapes: API keys, GitHub and npm tokens, AWS key ids, Slack tokens, private key
+# headers, URLs carrying a user and password, bearer tokens.
 PATTERN = re.compile(
     r"sk-(ant-)?[A-Za-z0-9_-]{20,}|(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
     r"|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
