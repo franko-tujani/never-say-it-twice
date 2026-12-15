@@ -11,7 +11,7 @@ Each entry names its plugin.
 ## nsit, next
 
 - The repo holds more than one plugin: nsit's README moved to `plugins/nsit/README.md`.
-- The `check` and `try-plugin` scripts are gone. CI runs each plugin's tests itself, and `CONTRIBUTING.md` has the commands to validate a plugin and to try one.
+- The `check` and `try-plugin` scripts are gone. CI runs each plugin's tests itself, on Linux for a pull request and on macOS after the merge, and `CONTRIBUTING.md` has the commands to validate a plugin and to try one.
 
 ## nsit 0.2.0, 2026-12-15
 

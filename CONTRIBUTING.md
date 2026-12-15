@@ -17,7 +17,7 @@ cd plugins/<name> && python3 -m unittest discover -s tests
 
 Before a pull request, also run `claude plugin validate plugins/<name>` by hand: it checks the plugin's manifest and layout, and CI has no Claude Code to run it with.
 
-CI runs every plugin's tests on every pull request, on Linux and macOS, with Python 3.9 and 3.13.
+CI runs every plugin's tests on every pull request, on Linux with Python 3.9 and 3.13, and once more on macOS with Python 3.9 after a merge to `main`. If your change touches paths or the file system, say in the pull request whether you ran the tests on a Mac.
 
 To try a plugin in a real session, the way a fresh install would get it:
 

@@ -14,14 +14,28 @@ jobs:
           # 3.9 is the oldest Python the plugins support; the newest Ubuntu image has no build of it
           - { os: ubuntu-24.04, python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
-          - { os: macos-latest, python: "3.9" }
-          - { os: macos-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: tests
+        run: |
+          for plugin in plugins/*/; do
+            echo "== $plugin"
+            (cd "$plugin" && python3 -m unittest discover -s tests) || exit 1
+          done
+
+  # macOS runners can queue for a long time, so a pull request does not wait for one: this runs on main only.
+  macos:
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
       - name: tests
         run: |
           for plugin in plugins/*/; do
