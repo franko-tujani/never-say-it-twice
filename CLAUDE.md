@@ -1,10 +1,18 @@
-# nsit
+# never-say-it-twice
 
-A Claude Code plugin, in `plugins/nsit/`. `README.md` says what it does; `CONTRIBUTING.md` says how to change it.
+Claude Code plugins, one folder each under `plugins/`. Each plugin's `README.md` says what it does; `CONTRIBUTING.md` says how to change one.
 
-- Run the tests with `cd plugins/nsit && python3 -m unittest discover -s tests`, and `./check` before a pull request.
-- A test runs the real `nsit.py` (hook JSON on stdin, or a CLI call) against a throwaway git project; `tests/support.py` has the helpers. A unit test only for what that can't reach.
+Every plugin:
+
+- Run a plugin's tests with `cd plugins/<name> && python3 -m unittest discover -s tests`, and `claude plugin validate plugins/<name>` by hand before a pull request.
 - Python 3.9 standard library only. No network, no model calls.
+- A test runs the plugin's real script against a throwaway folder; `tests/support.py` has the helpers. A unit test only for what that can't reach. Failing test first.
+- Don't try a plugin in this repo. Use the `claude --plugin-dir` command in `CONTRIBUTING.md`, from a throwaway project outside the home folder.
+
+nsit alone, in `plugins/nsit/`:
+
+- A test runs the real `nsit.py` (hook JSON on stdin, or a CLI call) against a throwaway git project.
 - Every hook fails open: an error is logged, nothing is printed, exit 0.
 - Session files hold no text of a prompt, a proposal or a command.
-- Don't try the plugin in this repo. Use `./try-plugin <folder>` on a throwaway project outside the home folder.
+- The yes gate: `keep` and `drop` run without a permission prompt only after a proposal and a typed yes. Any doubt means no approval.
+- No rule is written without a yes.

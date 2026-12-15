@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 3.9 is the oldest Python the plugin supports; the newest Ubuntu image has no build of it
+          # 3.9 is the oldest Python the plugins support; the newest Ubuntu image has no build of it
           - { os: ubuntu-24.04, python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
           - { os: macos-latest, python: "3.9" }
@@ -22,7 +22,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: ./check
+      - name: tests
+        run: |
+          for plugin in plugins/*/; do
+            echo "== $plugin"
+            (cd "$plugin" && python3 -m unittest discover -s tests) || exit 1
+          done
 
   # One name for the branch ruleset to require, whatever the matrix above holds.
   all-checks:

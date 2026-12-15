@@ -4,7 +4,7 @@
     "name": "Franko Tujani"
   },
   "metadata": {
-    "description": "nsit: a project memory for Claude Code, kept as scoped rule files."
+    "description": "Claude Code plugins by Franko Tujani: small, standard-library Python, no network calls."
   },
   "plugins": [
     {
