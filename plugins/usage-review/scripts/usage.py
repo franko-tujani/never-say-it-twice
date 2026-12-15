@@ -82,7 +82,13 @@ def main(argv: List[str]) -> int:
         sys.stderr.write("usage.py: %s\n" % e)
         return 1
     text = report.to_json(rep) if opts["json"] else report.to_text(rep, opts["sessions"])
-    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    try:
+        sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        # The reader (`| head -1`) has what it wanted. Point stdout away, or Python's flush at exit
+        # complains about the closed pipe.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
 
 

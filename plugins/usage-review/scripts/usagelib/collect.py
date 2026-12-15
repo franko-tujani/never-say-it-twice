@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Pattern
 
 from usagelib import transcript as tr
 from usagelib.transcript import Record, program, read_transcript
+from usagelib.usagelog import LogRecord, read_log
 
 
 class ReadError(Exception):
@@ -43,8 +44,8 @@ RUNS_COUNTED = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "Sessio
 
 @dataclass
 class _Hook:
-    """A row being counted: a settings hook, a plugin hook seen in the transcripts or an unattributed
-    bucket."""
+    """A row being counted: a settings hook, a plugin hook seen in the transcripts, a usage-log check
+    or an unattributed bucket."""
     key: str = ""
     event: str = ""
     matcher: str = ""
@@ -79,7 +80,7 @@ class _Event:
     hook: _Hook
     rule: str
     session: str
-    path: str   # the transcript
+    path: str   # the transcript, or the usage log
     line: int
     time: Optional[datetime]
     reason: str = ""
@@ -112,6 +113,7 @@ def collect(claude_dir: Path, since: datetime) -> Report:
     c.read_settings()
     recs = c.read_transcripts()
     c.count_transcripts(recs)
+    c.read_logs()
 
     rep = Report(since=since, unread=c.unread)
     events = sorted(c.events, key=_Event.when)
@@ -301,6 +303,41 @@ class _Collector:
         for h in self.settings:
             if h.event == "SessionStart":
                 h.runs += len(sessions)
+
+    def read_logs(self) -> None:
+        """Every usage/*.jsonl, in name order: a row per hook and check. A log that can't be opened
+        counts as one unread record."""
+        try:
+            with os.scandir(str(self.dir / "usage")) as it:
+                names = sorted(e.name for e in it if e.name.endswith(".jsonl") and not e.is_dir())
+        except FileNotFoundError:
+            return
+        for name in names:
+            path = self.dir / "usage" / name
+            try:
+                recs, bad = read_log(path, self.since)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                recs, bad = [], 1
+            self.unread_in(bad)
+            for rec in recs:
+                self.count_log(rec, str(path))
+
+    def count_log(self, rec: LogRecord, path: str) -> None:
+        """Every record is a run of each of its checks; refused is a block, off an override."""
+        for check in sorted(rec.checks):
+            h = self.add(rec.hook + " " + check, _Hook())
+            h.runs += 1
+            if rec.duration_ms is not None:
+                h.durs.append(rec.duration_ms)
+            outcome = rec.checks[check]
+            if outcome == "refused":
+                h.blocks += 1
+                self.events.append(_Event("block", h, "", rec.session, path, rec.line, rec.time))
+            elif outcome == "off":
+                h.overrides += 1
+                self.events.append(_Event("override", h, "", rec.session, path, rec.line, rec.time, rec.reason))
 
 
 def _skills(recs: List[Record]) -> List[dict]:
