@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# try-plugin: start Claude Code in another project with only nsit loaded, the way a fresh install would get it.
+#
+# Usage:
+#   ./try-plugin /path/to/some-project              start Claude there, with only this plugin
+#   ./try-plugin /path/to/some-project --resume     any claude option works after the folder
+#
+# Your own setup is left out on purpose: a rule already in your personal CLAUDE.md passes without the plugin
+# doing anything, and that hides bugs.
+#   Loaded:   the plugin in plugins/nsit/, and the project's own CLAUDE.md and .claude/ settings.
+#   Left out: your CLAUDE.md, settings, hooks, plugins, skills, MCP servers, claude.ai connectors, and
+#             Claude's own auto memory.
+#
+# Use a project outside your home folder. A CLAUDE.md in a folder above the project (say ~/.claude/CLAUDE.md
+# for anything under ~) still loads, because Claude finds those by walking up the folders, not through settings.
+# Not this repo either: it holds the plugin's code, so trying the plugin here mixes building it with using it.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")" && pwd)"
+
+if [ $# -lt 1 ] || [ ! -d "$1" ]; then
+  echo "Usage: ./try-plugin <project folder> [claude options]"
+  echo "Starts Claude in that project with only nsit loaded."
+  exit 2
+fi
+project="$(cd "$1" && pwd)"
+shift
+
+case "$project/" in "$repo"/*)
+  echo "This is the plugin's own repo. Point try-plugin at another project: ./try-plugin /path/to/some-project"
+  exit 2 ;;
+esac
+command -v claude >/dev/null || { echo "Claude Code is not installed: https://code.claude.com/docs/en/setup"; exit 1; }
+
+echo "Trying nsit on $project (only this plugin is loaded, none of your own setup)."
+echo
+cd "$project"
+
+# Plugins of your own loaded through the environment, if you have any.
+unset CLAUDE_CODE_PLUGIN_DIRS
+
+# CLAUDE_CODE_DISABLE_AUTO_MEMORY=1   Claude's own memory off, so only the plugin remembers.
+# ENABLE_CLAUDEAI_MCP_SERVERS=false   your claude.ai connectors off.
+# --setting-sources project,local     read the project's settings and CLAUDE.md, skip your user settings.
+#                                     Not "" (none at all): that also skips the project's own CLAUDE.md,
+#                                     and a rule the plugin wrote there would never be seen again.
+# --plugin-dir "<full path>"          a full path, because with a relative one Claude loads no hooks once
+#                                     it starts in another folder.
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+ENABLE_CLAUDEAI_MCP_SERVERS=false \
+exec claude --setting-sources project,local --plugin-dir "$repo/plugins/nsit" "$@"

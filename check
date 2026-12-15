@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# ./check: what to run before a pull request, and what CI runs. Prints PASS / WARN / FAIL per check.
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+cd "$root"
+
+fails=0 warns=0
+say() {  # say PASS|WARN|FAIL "what" ["detail"] ["how to fix"]
+  case "$1" in FAIL) fails=$((fails + 1)) ;; WARN) warns=$((warns + 1)) ;; esac
+  printf '  %s  %s%s\n' "$1" "$2" "${3:+: $3}"
+  if [ -n "${4:-}" ] && [ "$1" != PASS ]; then printf '        %s\n' "$4"; fi
+}
+# The files a push would carry: committed, plus new ones git doesn't ignore.
+repo_files() { git ls-files -co --exclude-standard -z; }
+
+# The tests
+if out="$(cd plugins/nsit && python3 -m unittest discover -s tests 2>&1)"; then
+  say PASS "tests" "$(printf '%s\n' "$out" | grep -E '^Ran [0-9]+ tests' | sed 's/ in .*//')"
+else
+  say FAIL "tests" "the suite failed" "run: cd plugins/nsit && python3 -m unittest discover -s tests"
+  printf '%s\n' "$out" | tail -20 | sed 's/^/        /'
+fi
+
+# The plugin's manifest and layout, when Claude Code is here to judge them
+if command -v claude >/dev/null; then
+  if out="$(claude plugin validate plugins/nsit 2>&1)"; then
+    say PASS "plugin is valid" "claude plugin validate"
+  else
+    say FAIL "plugin is valid" "claude plugin validate found errors" "run: claude plugin validate plugins/nsit"
+    printf '%s\n' "$out" | sed 's/^/        /' | head -20
+  fi
+else
+  say WARN "plugin is valid" "Claude Code is not installed, so it was not checked"
+fi
+
+# Secrets, in every file a push would carry. A matched value is never printed.
+secret_files="$(repo_files | tr '\0' '\n' | grep -E '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.p12|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|\.netrc|\.pypirc)$' | grep -vE '\.env\.(example|sample|template)$' || true)"
+secret_hits="$(repo_files | xargs -0 grep -IlE \
+  'sk-(ant-)?[A-Za-z0-9_-]{20,}|(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@|[Bb]earer [A-Za-z0-9._~+/-]{20,}' 2>/dev/null || true)"
+if [ -n "$secret_files$secret_hits" ]; then
+  say FAIL "no secrets" "$(printf '%s\n%s\n' "$secret_files" "$secret_hits" | grep . | sort -u | head -5 | paste -sd ',' - | sed 's/,/, /g')" \
+    "remove the file or the value, and if it was committed, change the key: it stays in git history"
+else
+  say PASS "no secrets" "$(repo_files | tr -cd '\0' | wc -c | tr -d ' ') files looked at"
+fi
+
+echo
+if [ "$fails" -gt 0 ]; then echo "$fails FAIL, $warns WARN."; exit 1; fi
+if [ "$warns" -gt 0 ]; then echo "No FAIL, $warns WARN."; else echo "All good."; fi

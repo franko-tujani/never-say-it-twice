@@ -1,0 +1,17 @@
+{
+  "name": "nsit",
+  "version": "0.2.0",
+  "description": "Gives Claude a project memory: scoped rules with who, when and why, that retire themselves and turn into blocks when broken.",
+  "author": {
+    "name": "Franko Tujani"
+  },
+  "license": "MIT-0",
+  "repository": "https://github.com/franko-tujani/never-say-it-twice",
+  "homepage": "https://github.com/franko-tujani/never-say-it-twice",
+  "keywords": [
+    "memory",
+    "rules",
+    "hooks",
+    "claude-md"
+  ]
+}

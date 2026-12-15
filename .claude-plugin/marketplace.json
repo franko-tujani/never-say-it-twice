@@ -1,0 +1,16 @@
+{
+  "name": "never-say-it-twice",
+  "owner": {
+    "name": "Franko Tujani"
+  },
+  "metadata": {
+    "description": "nsit: a project memory for Claude Code, kept as scoped rule files."
+  },
+  "plugins": [
+    {
+      "name": "nsit",
+      "source": "./plugins/nsit",
+      "description": "Gives Claude a project memory: scoped rules with who, when and why, that retire themselves and turn into blocks when broken."
+    }
+  ]
+}
