@@ -35,7 +35,8 @@ def _refusal(problems: List[str], skip: str) -> str:
 def run(payload: dict, env: Mapping[str, str], now: float) -> Tuple[Optional[str], Optional[str]]:
     """(reason to refuse with, warning for stderr); (None, None) allows silently."""
     command = _command(payload)
-    if command is None or not any(p in command for p in PROGRAMS):
+    # the prefilter only saves loading the parser: without letter case, as programs are matched
+    if command is None or not any(p in command.lower() for p in PROGRAMS):
         return None, None
     cwd = payload.get("cwd")
     if not isinstance(cwd, str) or not os.path.isdir(cwd):

@@ -83,6 +83,13 @@ class TestEachPostingCommand(unittest.TestCase):
         a = bash('/usr/local/bin/glab issue note 3 -m "%s"' % words(100), repo(self), claude_dir(self))
         self.assertIn("[comment] 100 words, max 90", a.deny)
 
+    def test_a_program_in_upper_case_is_read(self):  # macOS runs GIT as git
+        r = repo(self)
+        a = bash('GIT commit -m "fix: x" -m "%s"' % words(51), r, claude_dir(self))
+        self.assertIn("[commit] body is 51 words, max 50", a.deny or "")
+        a = bash('/usr/local/bin/GLAB issue note 12 -m "%s"' % words(91), r, claude_dir(self))
+        self.assertIn("[comment] 91 words, max 90", a.deny or "")
+
     def test_note_subcommands_that_post_nothing_are_not_read_as_notes(self):
         for prefix in ("glab mr note list 5", "glab mr note resolve 5", "glab mr note reopen 5",
                        "glab mr note delete 5", "glab mr note draft publish 5", "glab mr note draft list"):
