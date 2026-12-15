@@ -62,3 +62,17 @@ def row(case: unittest.TestCase, report: dict, key: str) -> dict:
             return h
     case.fail("no row %r in %r" % (key, [h["key"] for h in report["hooks"]]))
     return {}
+
+
+def write_transcript(claude: Path, session: str, lines: List[dict]) -> Path:
+    """Write projects/-p/<session>.jsonl; line n gets the session and, unless it has one, the
+    timestamp 2026-12-01T10:00:0<n>Z."""
+    path = claude / "projects" / "-p" / (session + ".jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = []
+    for n, line in enumerate(lines, 1):
+        full = {"sessionId": session, "timestamp": "2026-12-01T10:00:%02dZ" % n}
+        full.update(line)
+        out.append(json.dumps(full))
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return path

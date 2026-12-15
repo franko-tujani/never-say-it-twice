@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{"type": "command", "command": "/nix/store/abc-wf/bin/wf hook pre-edit"}]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "/nix/store/abc-wf/bin/wf hook pre-bash"},
+          {"type": "command", "command": "/nix/store/x-check-gh-names/bin/check-gh-names"}
+        ]
+      },
+      {
+        "matcher": "Read(",
+        "hooks": [{"type": "command", "command": "/nix/store/y-lint/bin/lint"}]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [{"type": "command", "command": "/nix/store/abc-wf/bin/wf hook session-start"}]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{"type": "command", "command": "/nix/store/abc-wf/bin/wf hook stop"}]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{"type": "command", "command": "/nix/store/def-sonar/bin/sonar hook claude-prompt-submit"}]
+      }
+    ]
+  }
+}
