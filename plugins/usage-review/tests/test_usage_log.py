@@ -59,6 +59,24 @@ class UsageLogTest(unittest.TestCase):
         self.assertEqual(row(self, r, "pre-push limits")["sessions"], [])
         self.assertNotIn("session", r["events"][0])
 
+    def test_an_optional_field_of_the_wrong_type_is_ignored(self):
+        d = claude_dir(self)
+        (d / "usage").mkdir()
+        (d / "usage" / "a.jsonl").write_text("\n".join([
+            '{"time":"2026-12-02T09:00:00Z","hook":"pre-push","checks":{"lint":"refused"},"session":"s1",'
+            '"durationMs":"120"}',
+            '{"time":"2026-12-02T09:01:00Z","hook":"pre-push","checks":{"lint":"off"},"session":7,'
+            '"reason":["x"],"durationMs":12.5}',
+            '{"time":"2026-12-02T09:02:00Z","hook":"pre-push","checks":{"lint":"refused"},"session":0,'
+            '"reason":false,"durationMs":true}']) + "\n")
+        r = usage_json(self, d, "--since", "2026-11-30")
+        h = row(self, r, "pre-push lint")
+        self.assertEqual((h["runs"], h["blocks"], h["overrides"], h["sessions"]), (3, 2, 1, ["s1"]))
+        self.assertNotIn("medianMs", h)
+        self.assertEqual(r["unread"], {"records": 0, "files": 0})
+        self.assertEqual([sorted(set(e) - {"kind", "hook", "path", "line", "time"}) for e in r["events"]],
+                         [["session"], [], []])
+
     def test_a_reader_that_stops_early_gets_no_traceback(self):   # review focus 4
         d = claude_dir(self)
         (d / "usage").mkdir()

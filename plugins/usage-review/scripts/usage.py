@@ -15,6 +15,8 @@ from typing import List, Optional
 
 # the script's real folder: called through a link, a package beside the link never loads
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+# It only reads: no __pycache__ beside the plugin's own modules either.
+sys.dont_write_bytecode = True
 
 from usagelib import report  # noqa: E402
 from usagelib.collect import ReadError, collect  # noqa: E402
@@ -56,6 +58,9 @@ def parse_args(argv: List[str]) -> dict:
                 if not args:
                     raise WrongCall("%s needs a value" % name)
                 value = args.pop(0)
+            if name == "--claude-dir" and not value:
+                # An unset shell variable must not turn into a report on the default folder.
+                raise WrongCall("--claude-dir needs a folder")
             opts[name[2:].replace("-", "_")] = value
         else:
             raise WrongCall("unknown argument %r" % arg)

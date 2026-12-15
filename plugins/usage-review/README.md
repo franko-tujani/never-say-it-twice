@@ -2,7 +2,7 @@
 
 A Claude Code plugin that counts how often your hooks and skills ran, blocked, failed and were overridden, and has Claude propose what to change. The counts come from what Claude Code already writes: the transcripts, your `settings.json`, and a small log that your own hooks can append to.
 
-It only reads. The script writes nothing, makes no network calls and no model calls, and prints no word of a prompt, a reply or a command's output: only hook names, rule names, session ids, paths, line numbers, times and counts.
+It only reads. The script writes nothing, makes no network calls and no model calls, and prints no word of a prompt, a reply or a command's output: only hook and skill names, rule names, session ids, paths, line numbers, times, counts, and the `reason` a usage-log record gives.
 
 ## Install
 
@@ -64,14 +64,14 @@ Some checks leave no trace in a transcript: a git hook, or a check someone switc
 
 | Field | | Meaning |
 |---|---|---|
-| `time` | required | RFC 3339, when it ran |
-| `hook` | required | the hook's name, such as `pre-push` |
+| `time` | required | text, RFC 3339: when it ran |
+| `hook` | required | text: the hook's name, such as `pre-push` |
 | `checks` | required, at least one | check name to outcome: `pass`, `refused` or `off` |
-| `reason` | optional | why a check was off |
-| `session` | optional | the Claude session it ran in (`CLAUDE_CODE_SESSION_ID`), or empty |
-| `durationMs` | optional | how long the hook took |
+| `reason` | optional | text: why a check was off |
+| `session` | optional | text: the Claude session it ran in (`CLAUDE_CODE_SESSION_ID`), or empty |
+| `durationMs` | optional | a whole number, not in quotes: how long the hook took |
 
-Other fields are ignored. Every record is a run of each of its checks; `refused` is a block; `off` is an override. A line that is not JSON, lacks a required field or has another outcome counts as unread.
+Other fields are ignored. Every record is a run of each of its checks; `refused` is a block; `off` is an override. A line that is not JSON, lacks a required field or has another outcome counts as unread. An optional field of another type is left out and the record still counts.
 
 A git `pre-push` hook that records its lint check:
 

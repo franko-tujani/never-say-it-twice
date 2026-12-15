@@ -24,9 +24,9 @@ class LogRecord:
 
 
 def read_log(path: Path, since: datetime) -> Tuple[List[LogRecord], int]:
-    """The file's records at or after since, and the count of lines that are not records: not JSON, a
-    field of the wrong type, no readable time, no hook, no checks or an unknown outcome. OSError when
-    the file can't be opened."""
+    """The file's records at or after since, and the count of lines that are not records: not JSON, no
+    readable time, no hook, no checks or an unknown outcome. An optional field of the wrong type is
+    left out and the record still counts. OSError when the file can't be opened."""
     recs: List[LogRecord] = []
     bad = 0
     with open(path, "rb") as f:
@@ -52,14 +52,17 @@ def _record(raw: bytes, line: int) -> Optional[LogRecord]:
     if not isinstance(data, dict):
         return None
     hook, checks = data.get("hook"), data.get("checks")
-    reason, session, duration = data.get("reason") or "", data.get("session") or "", data.get("durationMs")
+    reason, session, duration = data.get("reason"), data.get("session"), data.get("durationMs")
     time = parse_time(data["time"]) if isinstance(data.get("time"), str) else None
     if time is None or not isinstance(hook, str) or not hook or not isinstance(checks, dict) or not checks:
         return None
     if any(not isinstance(v, str) or v not in OUTCOMES for v in checks.values()):
         return None
-    if not isinstance(reason, str) or not isinstance(session, str):
-        return None
-    if duration is not None and (isinstance(duration, bool) or not isinstance(duration, int)):
-        return None
+    # A hook that quotes its duration still has its refusal counted.
+    if not isinstance(reason, str):
+        reason = ""
+    if not isinstance(session, str):
+        session = ""
+    if isinstance(duration, bool) or not isinstance(duration, int):
+        duration = None
     return LogRecord(time, hook, dict(checks), reason, session, duration, line)
