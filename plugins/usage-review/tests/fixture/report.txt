@@ -1,0 +1,25 @@
+Usage since 2026-11-30
+
+hook                                                          runs  blocks  block %  errors  cancelled  overrides  median ms  slowest ms  sessions
+PreToolUse:Bash wf hook pre-bash                              3     2       66.7     0       0          0                                 s1
+  task-gate:                                                        1
+  terse-voice:                                                      1
+Stop wf hook stop                                             2     1       50.0     0       0          0          40         41          s1
+  task-flow:                                                        1
+pre-push limits                                               2     1       50.0     0       0          1          100        120         s1
+PreToolUse:Edit|Write|MultiEdit|NotebookEdit wf hook pre-ed…  1     1       100.0    0       0          0                                 s1
+  task-flow:                                                        1
+PreToolUse:Bash check-gh-names                                3     0       0.0      0       0          0
+PreToolUse python3 pretooluse.py                              2     0       0.0      0       0          0          40         50
+pre-push wf                                                   2     0       0.0      0       0          0          100        120
+SessionStart:startup|resume|clear wf hook session-start       1     0       0.0      1       0          0          16         16
+UserPromptSubmit sonar hook claude-prompt-submit              1     0       0.0      0       1          0          60000      60000
+commit-msg wf                                                 1     0       0.0      0       0          0          40         40
+pre-bash terse-voice                                          1     0       0.0      0       0          1                                 s1
+PreToolUse:Read( lint                                         0     0                0       0          0
+
+skill        by Claude  by user  sessions
+standup      0          1        s1
+terse-voice  1          0        s1
+
+unread: 2 records in 1 file
