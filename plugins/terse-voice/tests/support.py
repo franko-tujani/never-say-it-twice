@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -59,6 +61,46 @@ def run_check(kind: str, text: str, cwd: Path, claude: Path) -> Tuple[int, str, 
         return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
     finally:
         home.cleanup()
+
+
+@dataclass
+class Answer:
+    code: int
+    deny: Optional[str]  # the permissionDecisionReason, None when nothing was printed
+    stderr: str
+
+
+def run_hook(payload: dict, claude: Path, stdin: Optional[str] = None) -> Answer:
+    """Run the real terse-voice.py hook with payload as JSON on stdin (or stdin as given, verbatim).
+    Whatever it prints on stdout must be a deny answer."""
+    home = tempfile.TemporaryDirectory()
+    try:
+        data = json.dumps(payload) if stdin is None else stdin
+        proc = subprocess.run([sys.executable, str(SCRIPT), "hook"], input=data.encode("utf-8"),
+                              capture_output=True, cwd=str(claude), env=env_for(home.name, claude))
+    finally:
+        home.cleanup()
+    out, err = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+    deny = None
+    if out != "":
+        hso = json.loads(out)["hookSpecificOutput"]
+        if hso.get("hookEventName") != "PreToolUse" or hso.get("permissionDecision") != "deny":
+            raise AssertionError("not a deny answer: %r" % out)
+        deny = hso["permissionDecisionReason"]
+    return Answer(proc.returncode, deny, err)
+
+
+def bash(command: str, cwd: Path, claude: Path, session: str = "s1") -> Answer:
+    """The hook on a Bash call of command, run in cwd."""
+    return run_hook({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                     "cwd": str(cwd), "session_id": session}, claude)
+
+
+def edit(tool: str, path: str, cwd: Path, claude: Path) -> Answer:
+    """The hook on an edit tool's call on path: file_path, or notebook_path for NotebookEdit."""
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    return run_hook({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {key: path},
+                     "cwd": str(cwd), "session_id": "s1"}, claude)
 
 
 def words(n: int) -> str:
