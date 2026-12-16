@@ -6,10 +6,10 @@ program never loads it. The walk dispatches on node class names for the same rea
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import dataclass, field, replace
+from typing import List, Optional, Tuple
 
-from voicelib.words import unquote
+from voicelib.words import heredoc_text, unquote
 
 
 @dataclass
@@ -46,7 +46,8 @@ def parse_source(command: str) -> list:
 class _State:
     """What the walk carries from one statement to the next."""
     dir: Optional[str]
-    stdin: Stdin = field(default_factory=Stdin)
+    stdin: Stdin = field(default_factory=Stdin)  # what an enclosing redirect feeds (Task 5)
+    piped: bool = False  # on the right of a pipe
 
 
 def read(command: str, cwd: Optional[str], home: str) -> List[Call]:
@@ -72,9 +73,9 @@ class _Walker:
                 if type(part).__name__ != "Operator":
                     self.node(part, state)
         elif kind == "Pipeline":
-            for part in node.commands:
-                if type(part).__name__ != "PipeBoth":
-                    self.node(part, state)
+            sides = [part for part in node.commands if type(part).__name__ != "PipeBoth"]
+            for i, part in enumerate(sides):
+                self.node(part, replace(state, piped=state.piped or i > 0))  # each side gets a copy
         # anything else (compound commands, functions, negation, time) is not read
 
     def command(self, node, state: _State) -> None:
@@ -85,4 +86,37 @@ class _Walker:
             argv.append(text)
             exact.append(ok)
         if argv:
-            self.calls.append(Call(argv=argv, exact=exact, dir=state.dir, stdin=state.stdin))
+            self.calls.append(Call(argv=argv, exact=exact, dir=state.dir, stdin=self.stdin(node.redirects, state)))
+
+    def stdin(self, redirects, state: _State) -> Stdin:
+        """A call's stdin: its own last heredoc, here-string or `< file`; else what an enclosing redirect
+        feeds; else, on the right of a pipe, not exact; else nothing."""
+        own = None
+        for r in redirects or []:
+            kind = type(r).__name__
+            if kind == "HereDoc" and r.fd in (-1, 0):
+                body, ok = heredoc_text(r)
+                own = Stdin("exact", text=body) if ok else Stdin("inexact")
+            elif kind == "Redirect":
+                fd, op = _split_fd(r.op)
+                if fd not in ("", "0"):
+                    continue
+                if op == "<<<":
+                    text, ok = unquote(r.target, self.home, {})
+                    own = Stdin("exact", text=text + "\n") if ok else Stdin("inexact")
+                elif op == "<" and not r.target.value.startswith("&"):  # <&3 and <&- copy or close
+                    path, ok = unquote(r.target, self.home, {})
+                    own = Stdin("file", path=path, path_exact=ok)
+        if own is not None:
+            return own
+        if state.stdin.kind != "none":
+            return state.stdin
+        return Stdin("inexact") if state.piped else Stdin()
+
+
+def _split_fd(op: str) -> Tuple[str, str]:
+    """Parable's redirect op with its fd in front ("0<") -> ("0", "<")."""
+    i = 0
+    while i < len(op) and op[i].isdigit():
+        i += 1
+    return op[:i], op[i:]

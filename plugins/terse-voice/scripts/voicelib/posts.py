@@ -1,9 +1,10 @@
-"""The posting commands and the texts a call posts. Ports Go's voice/extract.go (match, flags, read) and
-shell.GitSubcommand; the table is the union of Go's GithubForge, GitlabPostCommands and jira PostCommands,
-in the spec's order.
+"""The posting commands and the texts a call posts. Ports Go's voice/extract.go (match, flags, read,
+stdinPost, fileText, jsonPosts) and shell.GitSubcommand; the table is the union of Go's GithubForge,
+GitlabPostCommands and jira PostCommands, in the spec's order.
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional, Tuple
@@ -144,7 +145,8 @@ def _flags(args: List[str], base: int, pat: Pattern) -> Tuple[List[Tuple[str, st
     return hits, ""
 
 
-NOT_READ_YET = "the text comes from a file or stdin, which is not read yet"
+JSON_FLAG = "--from-json"  # names a whole JSON body, of which the description is read
+STDIN_INEXACT = "the text comes from stdin, which cannot be read exactly (a pipe, or a heredoc with substitutions)"
 
 
 def posts(call: Call, home: str) -> List[Post]:
@@ -156,29 +158,107 @@ def posts(call: Call, home: str) -> List[Post]:
     hits, missing = _flags(args, len(call.argv) - len(args), pat)
     out: List[Post] = []
     commit: List[str] = []  # a commit's messages are one text
+
+    def add(text: str) -> None:
+        if pat.kind == "commit":
+            commit.append(text)
+        else:
+            out.append(Post(pat.kind, text=text))
+
     for flag, value, at in hits:
         what = cmd + " " + flag
         if flag in pat.text_flags:
             if not call.exact[at]:
                 return [Post(pat.kind, err="%s: the text %s is built at run time" % (what, value))]
-            if pat.kind == "commit":
-                commit.append(value)
-            else:
-                out.append(Post(pat.kind, text=value))
+            add(value)
             continue
-        return [Post(pat.kind, err="%s: %s" % (what, NOT_READ_YET))]
+        body, why = _file_text(call, value, call.exact[at], home)
+        if why:
+            return [Post(pat.kind, err=what + ": " + why)]
+        if flag != JSON_FLAG:
+            add(body)
+            continue
+        found, why = _json_posts(pat.kind, body)
+        if why:
+            return [Post(pat.kind, err=what + ": " + why)]
+        out += found
     if missing:
         return [Post(pat.kind, err="%s %s: the flag has no value that can be read" % (cmd, missing))]
     if pat.stdin and not hits:
-        return _stdin_post(call, pat, cmd)
+        return _stdin_post(call, pat, cmd, home)
     if commit:
         out.append(Post("commit", text="\n\n".join(commit)))
     return out
 
 
-def _stdin_post(call: Call, pat: Pattern, cmd: str) -> List[Post]:
-    """The text a posting command reads from stdin when no flag gives one. A call with no stdin source, or
-    one that only asks for help, posts nothing."""
-    if "--help" in call.argv or "-h" in call.argv or call.stdin.kind == "none":
+def _stdin_post(call: Call, pat: Pattern, cmd: str, home: str) -> List[Post]:
+    """The text a posting command reads from stdin when no flag gives one: a `< file` redirect's file, or
+    an exact heredoc or here-string. A call with no stdin source, or one that only asks for help, posts
+    nothing; one whose source cannot be read exactly (a pipe, a heredoc with substitutions) is an error."""
+    stdin = call.stdin
+    if "--help" in call.argv or "-h" in call.argv or stdin.kind == "none":
         return []
-    return [Post(pat.kind, err="%s (stdin): %s" % (cmd, NOT_READ_YET))]
+    if stdin.kind == "file":
+        body, why = _file_text(call, stdin.path, stdin.path_exact, home)
+        if why:
+            return [Post(pat.kind, err=cmd + " (stdin): " + why)]
+        return [Post(pat.kind, text=body)]
+    if stdin.kind == "exact":
+        return [Post(pat.kind, text=stdin.text)]
+    return [Post(pat.kind, err=cmd + ": " + STDIN_INEXACT + "; use a quoted heredoc, a file redirect or -m")]
+
+
+def _file_text(call: Call, file: str, exact: bool, home: str) -> Tuple[str, str]:
+    """What a file flag's value names: stdin for "-", else the file's text, read with bad bytes replaced.
+    The second item says what cannot be read."""
+    if file in ("-", "/dev/stdin"):
+        if call.stdin.kind != "exact":
+            return "", STDIN_INEXACT + "; use a quoted heredoc or a file"
+        return call.stdin.text, ""
+    if not exact:
+        return "", "the file %s is named at run time; pass a plain path" % file  # its source, as written
+    if file.startswith("~/"):
+        if not home:
+            return "", "the file %s cannot be found: $HOME is not defined" % _quoted(file)
+        file = os.path.join(home, file[2:])
+    if not os.path.isabs(file):
+        if call.dir is None:
+            return "", ("the file %s is relative to a directory that cannot be worked out; pass an absolute path"
+                        % _quoted(file))
+        file = os.path.normpath(os.path.join(call.dir, file))
+    try:
+        with open(file, encoding="utf-8", errors="replace", newline="") as f:
+            return f.read(), ""
+    except (OSError, ValueError) as e:
+        reason = getattr(e, "strerror", None) or str(e)
+        return "", "the file %s cannot be read: %s" % (file, reason.lower())
+
+
+JSON_TYPES = {list: "an array", str: "a string", bool: "a boolean", int: "a number", float: "a number"}
+
+
+def _json_posts(kind: str, body: str) -> Tuple[List[Post], str]:
+    """A whole JSON body: its description (the key matched without letter case, as Go's json does). A
+    description that is not a string is rich text, which stays JSON."""
+    try:
+        doc = json.loads(body)
+    except ValueError as e:
+        return [], "the file is not a JSON object (%s)" % e
+    if doc is None:
+        return [], ""
+    if not isinstance(doc, dict):
+        return [], "the file is not a JSON object (it is %s)" % JSON_TYPES.get(type(doc), "something else")
+    raw = None
+    for key, value in doc.items():
+        if key.lower() == "description":
+            raw = value
+    if raw is None:
+        return [], ""
+    if isinstance(raw, str):
+        return ([Post(kind, text=raw)] if raw.strip() else []), ""
+    return [Post(kind, text=json.dumps(raw, ensure_ascii=False, separators=(",", ":")))], ""
+
+
+def _quoted(s: str) -> str:
+    """s double-quoted with its quotes, backslashes and control characters escaped, as Go's %q does."""
+    return json.dumps(s, ensure_ascii=False)

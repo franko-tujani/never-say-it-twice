@@ -2,11 +2,14 @@
 
 A word is exact when it is made only of literal text, single quotes, double quotes, $'...' and backslashes,
 a leading ~ or ~/, and $HOME or ${HOME}. Anything else (a substitution, a variable, arithmetic, $"...", an
-unquoted glob or brace expansion) makes it not exact, and its text is then its source. Ports what Go's
-shell/words.go keeps for voice; globs and brace expansions are not exact here, as the spec says.
+unquoted glob or brace expansion) makes it not exact, and its text is then its source. One exception: a word
+that is a double-quoted "$(cat <<'EOF' ... EOF)" with an exact heredoc is that heredoc's body.
+heredoc_text gives a heredoc's body and whether it is exact. Ports what Go's shell/words.go keeps for
+voice; globs and brace expansions are not exact here, as the spec says.
 """
 from __future__ import annotations
 
+import re
 from typing import List, Mapping, Optional, Tuple
 
 NAME_START = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
@@ -27,10 +30,78 @@ def unquote(word, home: str, values: Mapping[str, str]) -> Tuple[str, bool]:
     """A Parable Word -> (text, exact). Not exact: text is word.value. `values` holds known variables
     (Task 5; not read yet)."""
     src = word.value
+    body = _cat_heredoc(word)
+    if body is not None:
+        return body, True
     try:
         return _Reader(src, home).text(), True
     except _NotExact:
         return src, False
+
+
+def heredoc_text(heredoc) -> Tuple[str, bool]:
+    """A Parable HereDoc -> (body, exact). A quoted one is text. An unquoted one is exact when it holds no
+    unescaped $ or backtick; then \\$, \\`, \\\\ and backslash-newline are unescaped. Parable has already
+    stripped the tabs of <<-."""
+    body = heredoc.content
+    if heredoc.quoted:
+        return body, True
+    out: List[str] = []
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if c in "$`":
+            return body, False
+        if c == "\\" and i + 1 < len(body) and body[i + 1] in "$`\\\n":
+            if body[i + 1] != "\n":
+                out.append(body[i + 1])
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), True
+
+
+CAT_LINE = re.compile(r"\s*cat(?:\s+-)?\s*<<(-?)\s*(\S+)\s*")
+
+
+def _cat_heredoc(word) -> Optional[str]:
+    """The text of a word that is one double-quoted command substitution of `cat` or `cat -` with one
+    exact heredoc ("$(cat <<'EOF' ... EOF)", the skill's form): the body without its trailing newlines.
+    None for any other word. Parable gives no position for a part inside a word, so the source is checked
+    to hold nothing but the substitution: the cat line, the body Parable read, the end line, blanks."""
+    src, parts = word.value, word.parts
+    if not (src.startswith('"$(') and src.endswith(')"')) or len(parts) != 1:
+        return None
+    sub = parts[0]
+    if type(sub).__name__ != "CommandSubstitution" or sub.brace or type(sub.command).__name__ != "Command":
+        return None
+    cmd = sub.command
+    if [w.value for w in cmd.words] not in (["cat"], ["cat", "-"]) or len(cmd.redirects or []) != 1:
+        return None
+    doc = cmd.redirects[0]
+    if type(doc).__name__ != "HereDoc" or doc.fd not in (-1, 0):
+        return None
+    body, exact = heredoc_text(doc)
+    first, _, rest = src[3:-2].partition("\n")
+    m = CAT_LINE.fullmatch(first)
+    if not exact or m is None or bool(m.group(1)) != doc.strip_tabs or _delimiter(m.group(2)) != doc.delimiter:
+        return None
+    lines = [line.lstrip("\t") if doc.strip_tabs else line for line in rest.split("\n")]
+    if doc.delimiter not in lines:
+        return None
+    end = lines.index(doc.delimiter)  # bash ends the body at the first such line
+    if "".join(line + "\n" for line in lines[:end]) != doc.content or "".join(lines[end + 1:]).strip() != "":
+        return None
+    return body.rstrip("\n")
+
+
+def _delimiter(src: str) -> Optional[str]:
+    """A heredoc delimiter's source with its quoting removed; None when it is not plain."""
+    try:
+        return _Reader(src, "").text()
+    except _NotExact:
+        return None
 
 
 class _Reader:
