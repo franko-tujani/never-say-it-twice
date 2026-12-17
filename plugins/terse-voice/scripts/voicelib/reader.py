@@ -39,7 +39,7 @@ Word = Tuple[str, bool]  # a word's text and whether it is exact
 class Stdin:
     kind: str = "none"  # "none" | "exact" | "file" | "inexact"
     text: str = ""  # kind == "exact"
-    path: str = ""  # kind == "file"
+    path: str = ""  # kind == "file": absolute, or relative when opened in a directory that is not known
     path_exact: bool = False
 
 
@@ -118,6 +118,13 @@ def _is_top(chain: Chain) -> bool:
     return chain[2] != "&" and "||" not in chain[1]
 
 
+@dataclass
+class _Func:
+    body: object
+    dir: Optional[str]  # the directory its body was read in
+    moved: bool = False  # a read of its body moved the directory
+
+
 class _Walker:
     def __init__(self, home: str, known: Dict[str, Tuple[int, str]]):
         self.home = home
@@ -125,7 +132,7 @@ class _Walker:
         self.pos = 0  # the top-level position being walked
         self.depth = 0
         self.rereads = 0
-        self.funcs: Dict[str, object] = {}
+        self.funcs: Dict[str, _Func] = {}
         self.calls: List[Call] = []
 
     def chain(self, chain: Chain, st: _State, top_level: bool = False) -> None:
@@ -157,9 +164,11 @@ class _Walker:
             self.node(node.pipeline, st)
         elif kind == "Coproc":
             self.node(node.command, replace(st, shell=_Shell(st.shell.dir), top=False))
-        elif kind == "Function":  # read where it is defined; again where it is called with a stdin source
-            self.funcs[node.name] = node.body
-            self.node(node.body, replace(st, shell=_Shell(st.shell.dir), top=False))
+        elif kind == "Function":  # read where it is defined; again where it is called elsewhere or with stdin
+            fn = self.funcs[node.name] = _Func(node.body, st.shell.dir)
+            inner = replace(st, shell=_Shell(st.shell.dir), top=False)
+            self.node(node.body, inner)
+            fn.moved = fn.moved or inner.shell.dir != fn.dir
         elif hasattr(node, "redirects") and kind not in ("ArithmeticCommand", "ConditionalExpr"):
             self.compound(kind, node, replace(st, stdin=self.stdin(node.redirects, st)))
         # Empty, Comment, (( )) and [[ ]] are not read
@@ -170,19 +179,45 @@ class _Walker:
             self.node(node.body, replace(st, shell=_Shell(st.shell.dir)))
         elif kind == "BraceGroup":
             self.node(node.body, replace(st, top=False))
-        elif kind == "If":
-            self.node(node.condition, replace(st, top=False))
-            self.branches(st, [node.then_body, node.else_body])
-        elif kind in ("While", "Until"):
-            self.node(node.condition, replace(st, top=False))
-            self.branches(st, [node.body])
-        elif kind in ("For", "Select", "ForArith"):
-            for word in getattr(node, "words", None) or []:
-                self.substitutions(word, st)
-            self.branches(st, [node.body])
         elif kind == "Case":
             self.substitutions(node.word, st)
             self.branches(st, [p.body for p in node.patterns])
+        elif kind == "If":
+            self.conditional(node.condition, [node.then_body, node.else_body], st)
+        elif kind in ("While", "Until", "For", "Select", "ForArith"):
+            self.loop(kind, node, st)
+
+    def conditional(self, condition, bodies: list, st: _State) -> None:
+        """A condition and the bodies it may run: a condition that moves the directory is part of the
+        branch, so after it the directory is unknown."""
+        start = st.shell.dir
+        self.node(condition, replace(st, top=False))
+        moved = st.shell.dir != start
+        self.branches(st, bodies)
+        if moved:
+            st.shell.dir = None
+
+    def loop(self, kind: str, node, st: _State) -> None:
+        """A loop. When its condition or body moves the directory, a later pass runs elsewhere: its calls
+        are read again with the directory unknown, in place of those read from the start."""
+        for word in getattr(node, "words", None) or []:
+            self.substitutions(word, st)
+        start, calls, rereads = st.shell.dir, len(self.calls), self.rereads
+        once = replace(st, shell=_Shell(start))
+        if kind in ("While", "Until"):
+            self.conditional(node.condition, [node.body], once)
+        else:
+            self.branches(once, [node.body])
+        if once.shell.dir == start or start is None:
+            st.shell.dir = once.shell.dir
+            return
+        del self.calls[calls:]
+        self.rereads = rereads
+        st.shell.dir = None
+        if kind in ("While", "Until"):
+            self.conditional(node.condition, [node.body], st)
+        else:
+            self.branches(st, [node.body])
 
     def branches(self, st: _State, bodies: list) -> None:
         """Bodies that may or may not run, each from st's directory: after them it is unknown when one
@@ -289,11 +324,21 @@ class _Walker:
                 self.script(found[1], at, stdin)
         elif name == "eval" and len(argv) > 1 and all(exact[1:]):
             self.script(" ".join(argv[1:]), at, stdin)
-        body = self.funcs.get(argv[0])
-        if body is not None and stdin.kind != "none" and self.rereads < MAX_REREADS:
+        fn = self.funcs.get(argv[0])
+        if fn is not None:
+            self.call_function(fn, stdin, st)
+
+    def call_function(self, fn: _Func, stdin: Stdin, st: _State) -> None:
+        """A call of a function: its body read again with the call's stdin source, or from a directory
+        other than the one it was read in. A body that moves the directory leaves the caller's unknown."""
+        here = st.shell.dir
+        if (stdin.kind != "none" or here is None or here != fn.dir) and self.rereads < MAX_REREADS:
             self.rereads += 1
-            inner = _State(_Shell(st.shell.dir), stdin=stdin)
-            self.deeper(lambda: self.node(body, inner))
+            inner = _State(_Shell(here), stdin=stdin)
+            self.deeper(lambda: self.node(fn.body, inner))
+            fn.moved = fn.moved or inner.shell.dir != here
+        if fn.moved:
+            st.shell.dir = None
 
     def env(self, words: List[Word], i: int, at: Optional[str]) -> Tuple[int, Optional[str]]:
         """env's assignments and options from i: the index of its command, and its directory; -1 for -S."""
@@ -412,7 +457,10 @@ class _Walker:
                     own = Stdin("exact", text=text + "\n") if ok else Stdin("inexact")
                 elif op == "<" and not r.target.value.startswith("&"):  # <&3 and <&- copy or close
                     path, ok = unquote(r.target, self.home, values)
-                    own = Stdin("file", path=path, path_exact=ok)
+                    if ok and st.shell.dir is not None and not path.startswith("~/"):
+                        path = os.path.join(st.shell.dir, path)  # bash opens it here; relative when that is unknown
+                    own = Stdin("file", path=os.path.normpath(path) if ok and os.path.isabs(path) else path,
+                                path_exact=ok)
         if own is not None:
             return own
         if st.stdin.kind != "none":
@@ -510,11 +558,12 @@ def _known_variables(chains: List[Chain], home: str) -> Dict[str, Tuple[int, str
 
 def _command_sets(node, home: str, sets: Dict[str, int], barred: Set[str]) -> bool:
     """Count the variables one command assigns and bar those it may set otherwise. False when it may set
-    any variable: eval, source, ., or a name that is not exact."""
+    any variable: eval, source, ., a command name that is not exact, or a setter whose name is not."""
     words = list(node.words)
     while words and ASSIGNMENT.match(words[0].value):
         name = ASSIGNMENT.match(words[0].value).group(1)
-        sets[name] = sets.get(name, 0) + 1
+        if name != "IFS" or len(words) == 1:  # IFS= read ...: for that command only
+            sets[name] = sets.get(name, 0) + 1
         words = words[1:]
     texts = [unquote(w, home, {}) for w in words]
     while texts and texts[0][1] and (os.path.basename(texts[0][0]).lower() in WRAPPERS or texts[0][0].startswith("-")
@@ -525,12 +574,83 @@ def _command_sets(node, home: str, sets: Dict[str, int], barred: Set[str]) -> bo
     name, ok = os.path.basename(texts[0][0]).lower(), texts[0][1]
     if not ok or name in RUNNERS:
         return False
-    if name in SETTERS or (name == "printf" and any(t.startswith("-v") for t, _ in texts[1:])):
-        for text, ok in texts[1:]:
+    names = _setter_names(name, texts[1:])
+    if names is None:
+        return False
+    barred.update(names)
+    return True
+
+
+DECLARERS = ("export", "local", "declare", "typeset", "readonly", "unset")
+NAME_AT_START = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?(\+?=|$)", re.S)
+VALUE_OPTS = {"read": ("-d", "-n", "-N", "-p", "-t", "-u", "-i"),
+              "mapfile": ("-d", "-n", "-O", "-s", "-u", "-C", "-c"),
+              "readarray": ("-d", "-n", "-O", "-s", "-u", "-C", "-c")}
+
+
+def _setter_names(name: str, args: List[Word]) -> Optional[List[str]]:
+    """The variables a setter command names: each from the literal part of its word before `=`. None when
+    one of them is not literal, so that any variable may be set."""
+    out: List[str] = []
+
+    def add(word: Word, value_too: bool = False) -> bool:
+        text, ok = word
+        m = NAME_AT_START.match(text)
+        if m is None:
+            return ok  # a literal that names no variable sets nothing
+        out.append(m.group(1))
+        if value_too and m.group(3).endswith("="):  # declare -n r=f: r is f
             if not ok:
                 return False
-            barred.update(IDENTIFIER.findall(text))
-    return True
+            out.extend(IDENTIFIER.findall(text[m.end():]))
+        return True
+
+    if name == "let":
+        for text, ok in args:
+            if not ok:
+                return None
+            out.extend(IDENTIFIER.findall(text))
+        return out
+    if name in DECLARERS:
+        nameref = False
+        for text, ok in args:
+            if ok and text.startswith("-"):
+                nameref = nameref or "n" in text
+            elif not add((text, ok), nameref):
+                return None
+        return out
+    if name == "printf":
+        for i, (text, ok) in enumerate(args):
+            if text == "-v" and ok:
+                return out if i + 1 < len(args) and add(args[i + 1]) else None
+            if text.startswith("-v") and ok:
+                return out if add((text[2:], ok)) else None
+            if not (ok and text.startswith("-")):
+                break
+        return out
+    if name not in ("read", "mapfile", "readarray", "getopts"):
+        return out
+    operands: List[Word] = []
+    i = 0
+    while i < len(args):
+        text, ok = args[i]
+        if ok and text in VALUE_OPTS.get(name, ()):
+            i += 2
+            continue
+        if ok and name == "read" and text == "-a" and i + 1 < len(args):
+            operands.append(args[i + 1])
+            i += 2
+            continue
+        if not (ok and text.startswith("-") and len(text) > 1):
+            operands.append(args[i])
+        i += 1
+    if name in ("mapfile", "readarray"):
+        operands, out = operands[-1:], ["MAPFILE"]
+    elif name == "getopts":
+        operands, out = operands[1:2], ["OPTARG", "OPTIND"]
+    elif not operands:
+        out = ["REPLY"]
+    return out if all(add(w) for w in operands) else None
 
 
 def _all_nodes(roots: list) -> Iterator:

@@ -190,7 +190,7 @@ def posts(call: Call, home: str) -> List[Post]:
                 return [Post(pat.kind, err="%s: the text %s is built at run time" % (what, value))]
             add(value)
             continue
-        body, why = _file_text(call, value, call.exact[at], home)
+        body, why = _file_text(call, value, call.exact[at], home, call.dir)
         if why:
             return [Post(pat.kind, err=what + ": " + why)]
         if flag != JSON_FLAG:
@@ -216,8 +216,8 @@ def _stdin_post(call: Call, pat: Pattern, cmd: str, home: str) -> List[Post]:
     stdin = call.stdin
     if "--help" in call.argv or "-h" in call.argv or stdin.kind == "none":
         return []
-    if stdin.kind == "file":
-        body, why = _file_text(call, stdin.path, stdin.path_exact, home)
+    if stdin.kind == "file":  # the reader made the path absolute where it knew the directory it was opened in
+        body, why = _file_text(call, stdin.path, stdin.path_exact, home, None)
         if why:
             return [Post(pat.kind, err=cmd + " (stdin): " + why)]
         return [Post(pat.kind, text=body)]
@@ -226,9 +226,10 @@ def _stdin_post(call: Call, pat: Pattern, cmd: str, home: str) -> List[Post]:
     return [Post(pat.kind, err=cmd + ": " + STDIN_INEXACT + "; use a quoted heredoc, a file redirect or -m")]
 
 
-def _file_text(call: Call, file: str, exact: bool, home: str) -> Tuple[str, str]:
-    """What a file flag's value names: stdin for "-", else the file's text, read with bad bytes replaced.
-    The second item says what cannot be read."""
+def _file_text(call: Call, file: str, exact: bool, home: str, base: Optional[str]) -> Tuple[str, str]:
+    """What a file flag's value names: stdin for "-", else the file's text, read with bad bytes replaced; a
+    relative path is taken from base, None when it is not known. The second item says what cannot be
+    read."""
     if file in ("-", "/dev/stdin"):
         if call.stdin.kind != "exact":
             return "", STDIN_INEXACT + "; use a quoted heredoc or a file"
@@ -240,10 +241,10 @@ def _file_text(call: Call, file: str, exact: bool, home: str) -> Tuple[str, str]
             return "", "the file %s cannot be found: $HOME is not defined" % _quoted(file)
         file = os.path.join(home, file[2:])
     if not os.path.isabs(file):
-        if call.dir is None:
+        if base is None:
             return "", ("the file %s is relative to a directory that cannot be worked out; pass an absolute path"
                         % _quoted(file))
-        file = os.path.normpath(os.path.join(call.dir, file))
+        file = os.path.normpath(os.path.join(base, file))
     try:
         with open(file, encoding="utf-8", errors="replace", newline="") as f:
             return f.read(), ""

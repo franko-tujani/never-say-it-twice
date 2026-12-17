@@ -28,19 +28,19 @@ class Dirs(Base):
         self.out = temp_dir(self)
         self.places: List[Path] = [self.r, self.r / "sub", self.r / "a b", self.out]
 
-    def assertDir(self, cmd: str, where: Optional[Path]) -> None:
-        """cmd ends in `git commit -F notes.txt`: it reads where/notes.txt, or where is None and the
+    def assertDir(self, cmd: str, where: Optional[Path], name: str = "notes.txt", kind: str = "commit") -> None:
+        """cmd posts a text of kind from the file name: it reads where/name, or where is None and the
         directory cannot be worked out."""
         cmd = cmd.replace("{out}", str(self.out))
         if where is None:
             for p in self.places:
-                write(p, "notes.txt", SHORT["commit"])
+                write(p, name, SHORT[kind])
             self.assertUnreadable(bash(cmd, self.r, claude_dir(self)), UNKNOWN_DIR)
             return
-        for here, elsewhere, want in ((LONG["commit"][0], SHORT["commit"], LONG["commit"][1]),
-                                      (SHORT["commit"], LONG["commit"][0], None)):
+        for here, elsewhere, want in ((LONG[kind][0], SHORT[kind], LONG[kind][1]),
+                                      (SHORT[kind], LONG[kind][0], None)):
             for p in self.places:
-                write(p, "notes.txt", here if p == where else elsewhere)
+                write(p, name, here if p == where else elsewhere)
             a = bash(cmd, self.r, claude_dir(self))
             if want is None:
                 self.assertAllowed(a, cmd)
@@ -105,6 +105,48 @@ class TestDirectory(Dirs):
             with self.subTest(cmd):
                 self.assertDir(cmd, self.out)
 
+    def test_a_redirect_is_opened_in_the_shells_directory(self):  # fix round 1, F1
+        sub = self.r / "sub"
+        for cmd, where in (("{ cd sub; glab mr note 5; } < note.md", self.r),
+                           ("env -C sub glab mr note 5 < note.md", self.r),
+                           ("sudo -D sub glab mr note 5 < note.md", self.r),
+                           ("cd sub && glab mr note 5 < note.md", sub),
+                           ("cd sub && { cd ..; glab mr note 5; } < note.md", sub),
+                           ('cd "$X"; { cd /; glab mr note 5; } < note.md', None)):
+            with self.subTest(cmd):
+                self.assertDir(cmd, where, "note.md", "comment")
+
+    def test_a_function_is_read_where_it_is_called(self):  # fix round 1, F2
+        cmd = "f() { git commit -F notes.txt; }; cd sub; f"
+        write(self.r, "notes.txt", SHORT["commit"])  # read where it is defined too, as the spec says
+        write(self.r / "sub", "notes.txt", LONG["commit"][0])
+        self.assertIn(LONG["commit"][1], bash(cmd, self.r, claude_dir(self)).deny or "")
+        write(self.r / "sub", "notes.txt", SHORT["commit"])
+        self.assertAllowed(bash(cmd, self.r, claude_dir(self)))
+        self.assertUnreadable(bash('f() { git commit -F notes.txt; }; cd "$X"; f', self.r, claude_dir(self)),
+                              UNKNOWN_DIR)
+
+    def test_a_function_that_moves_the_directory_leaves_it_unknown(self):  # fix round 1, F2
+        self.assertDir("f() { cd sub; }; f; git commit -F notes.txt", None)
+        self.assertDir("f() { cd sub; }; git commit -F notes.txt", self.r)  # defined, not called
+
+    def test_a_condition_that_moves_the_directory_leaves_it_unknown(self):  # fix round 1, F4
+        for cmd in ("if cd sub; then :; fi; git commit -F notes.txt",
+                    "while cd ..; do :; done; git commit -F notes.txt",
+                    "until cd sub; do :; done; git commit -F notes.txt"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, None)
+        self.assertDir("if cd sub; then git commit -F notes.txt; fi", self.r / "sub")
+
+    def test_a_loop_that_moves_the_directory_reads_its_calls_in_an_unknown_one(self):  # fix round 1, F5
+        for cmd in ("for i in 1 2; do git commit -F notes.txt; cd sub; done",
+                    "while true; do git commit -F notes.txt; cd sub; done",
+                    "for i in 1 2; do git commit -F notes.txt; if true; then cd sub; fi; done"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, None)
+        self.assertDir("for i in 1 2; do cd {out}; git commit -F notes.txt; done", self.out)
+        self.assertDir("for i in 1 2; do git commit -F notes.txt; done", self.r)
+
     def test_cd_home(self):
         a = bash("cd ~ && git commit -F notes.txt", self.r, claude_dir(self))
         self.assertUnreadable(a, "/notes.txt: no such file or directory")
@@ -144,7 +186,8 @@ class TestWrappers(Base):
     def test_a_script_git_runs_is_not_read(self):  # the spec's list is closed; Go reads rebase --exec
         r = repo(self)
         write(r, "note.md", LONG["comment"][0])
-        for cmd in ("git rebase --exec 'glab mr note 5' main < note.md", "git rebase -x 'glab mr note 5' main < note.md"):
+        for cmd in ("git rebase --exec 'glab mr note 5' main < note.md",
+                    "git rebase -x 'glab mr note 5' main < note.md"):
             with self.subTest(cmd):
                 self.assertAllowed(bash(cmd, r, claude_dir(self)))
 
@@ -275,6 +318,14 @@ class TestVariables(Base):
         self.assertReads(r, 'd=sub; cd "$d" && git commit -F notes.txt', "commit", "sub/notes.txt")
         self.assertReads(r, "m='{text}'; git commit -m \"$m\"", "commit")
 
+    def test_a_setter_bars_only_the_name_it_sets(self):  # fix round 1, F3
+        r = repo(self)
+        for cmd in ('f=n.txt; export PATH="$PATH:/x"; git commit -F "$f"',
+                    'f=n.txt; while IFS= read -r l; do :; done < x; git commit -F "$f"',
+                    'f=n.txt; g() { local x="$1"; }; git commit -F "$f"'):
+            with self.subTest(cmd):
+                self.assertReads(r, cmd, "commit", "n.txt")
+
     def test_variables_that_do_not_qualify(self):
         r, claude = repo(self), claude_dir(self)
         for cmd in ('f=a; f=b; git commit -F "$f"', 'git commit -F "$f"', 'f=$(mktemp); git commit -F "$f"',
@@ -290,12 +341,13 @@ class TestVariables(Base):
                     'f=n.txt; export f; git commit -F "$f"',
                     'f=n.txt; unset f; git commit -F "$f"', 'f=n.txt; eval true; git commit -F "$f"',
                     'f=n.txt; source x.sh; git commit -F "$f"', 'f=n.txt; mapfile f < x; git commit -F "$f"',
-                    'f=n.txt; printf -v f x; git commit -F "$f"', 'f=n.txt; declare -n g=f; git commit -F "$f"',
+                    'f=n.txt; printf -v f x; git commit -F "$f"', 'f=n.txt; declare -n g=f; g=x; git commit -F "$f"',
                     'f=n.txt; : "${f:=x}"; git commit -F "$f"', 'f=n.txt; (( f = 1 )); git commit -F "$f"',
                     'f=n.txt; f() { f=x; }; git commit -F "$f"', 'f=n.txt | true; git commit -F "$f"',
                     'f=n.txt & git commit -F "$f"', 'f=n.txt; git commit -F "$f" | cat',
                     'f=n.txt; { git commit -F "$f"; }', 'f=n.txt; bash -c \'git commit -F "$f"\'',
                     'f=n.txt; $X; git commit -F "$f"', 'f=n.txt; read "$v"; git commit -F "$f"',
-                    'IFS=.; f=n.txt; git commit -F $f', 'f="n.txt x"; git commit -F $f'):
+                    'IFS=.; f=n.txt; git commit -F $f', 'f="n.txt x"; git commit -F $f',
+                    'REPLY=n.txt; read; git commit -F "$REPLY"', 'f=n.txt; getopts ab f; git commit -F "$f"'):
             with self.subTest(cmd):
                 self.assertUnreadable(bash(cmd, r, claude), RUN_TIME_FILE)
