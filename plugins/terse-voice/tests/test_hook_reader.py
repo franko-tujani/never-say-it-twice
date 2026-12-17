@@ -177,11 +177,18 @@ class TestDirectory(Dirs):
                     "for i in 1 2; do git commit -F notes.txt; command -p cd sub; done",
                     "for i in 1 2; do git commit -F notes.txt; f() { cd sub; }; f; done",
                     "while true; do git commit -F notes.txt; f() { cd sub; }; f; done",
-                    "for i in 1 2; do git commit -F notes.txt; f; f() { cd sub; }; done",
-                    'for i in 1 2; do git commit -F notes.txt; $X sub; done'):
+                    "for i in 1 2; do git commit -F notes.txt; f; f() { cd sub; }; done"):
             with self.subTest(cmd):
                 self.assertDir(cmd, None)
         self.assertDir("for i in 1 2; do git commit -F notes.txt; env cd sub; done", self.r)  # not the builtin
+
+    def test_an_unread_command_keeps_the_directory(self):  # fix round 3 correction: the spec's list is closed
+        for cmd in ('for f in a b; do $LINT "$f"; done; git commit -F notes.txt',
+                    'for i in 1 2; do git commit -F notes.txt; $X sub; done',
+                    'eval "$(ssh-agent)"; git commit -F notes.txt',
+                    'for i in 1 2; do eval "$X"; git commit -F notes.txt; done'):
+            with self.subTest(cmd):
+                self.assertDir(cmd, self.r)
 
     def test_a_recursive_function_called_elsewhere_is_read(self):  # fix round 3, M2
         cmd = "f() { git commit -F notes.txt; f; }; cd sub; f"
@@ -203,8 +210,7 @@ class TestDirectory(Dirs):
         self.assertDir("eval cd sub; git commit -F notes.txt", self.r / "sub")
         self.assertDir("bash -c 'cd sub'; git commit -F notes.txt", self.r)  # a child moves nothing
         for cmd in ("for i in 1 2; do git commit -F notes.txt; eval 'cd sub'; done",
-                    "f() { eval 'cd sub'; }; f; git commit -F notes.txt",
-                    'eval "$X"; git commit -F notes.txt'):
+                    "f() { eval 'cd sub'; }; f; git commit -F notes.txt"):
             with self.subTest(cmd):
                 self.assertDir(cmd, None)
 

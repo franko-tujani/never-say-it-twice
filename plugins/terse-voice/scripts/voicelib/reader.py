@@ -217,26 +217,25 @@ class _Walker:
 
     def moves(self, node, explored: Optional[Set[str]] = None, local: Optional[Dict[str, list]] = None) -> bool:
         """Whether node may move this shell's directory: a cd, pushd or popd builtin it runs here (not in a
-        subshell, a pipe or the background), an eval whose script does or cannot be read, a command whose
-        name is not exact, or a call of a function that does, known or defined in node. Commands are named
-        as the walk names them. Each function is looked at once per question."""
+        subshell, a pipe or the background), an exact eval script that does, or a call of a function that
+        does, known or defined in node. Commands are named as the walk names them; one it does not read (a
+        name or eval script that is not exact) moves nothing, as the spec's list says. Each function is
+        looked at once per question."""
         explored = set() if explored is None else explored
         local = _functions_in(node) if local is None else local
         kind = type(node).__name__
         if kind == "Command":
             words = self.words(node, {})
             i, _, ext, fed = self.unwrap(list(words), None)
-            if i < 0 or i >= len(words) or fed:
-                return False  # nothing runs here, or a program xargs runs
-            if not words[i][1]:
-                return True  # cannot tell
+            if i < 0 or i >= len(words) or fed or not words[i][1]:
+                return False  # nothing runs here, a program xargs runs, or a command that is not read
             argv0, args = words[i][0], words[i + 1:]
             name = os.path.basename(argv0).lower()
             if name in MOVERS:
                 return _builtin(argv0, ext)
             if name == "eval" and args:
                 if not all(ok for _, ok in args):
-                    return True
+                    return False  # not read
                 try:
                     nodes = parse_source(" ".join(t for t, _ in args))
                 except Unparsable:
@@ -371,11 +370,8 @@ class _Walker:
             found = _shell_script(argv[1:])
             if found is not None and exact[found[0] + 1]:
                 self.script(found[1], _State(_Shell(at), stdin=stdin))
-        elif name == "eval" and len(argv) > 1:  # runs in this shell: its cd moves it
-            if all(exact[1:]):
-                self.script(" ".join(argv[1:]), replace(st, stdin=stdin, piped=False, top=False))
-            else:
-                st.shell.dir = None  # not read, and it may move the shell
+        elif name == "eval" and len(argv) > 1 and all(exact[1:]):  # runs in this shell: its cd moves it
+            self.script(" ".join(argv[1:]), replace(st, stdin=stdin, piped=False, top=False))
         fn = self.funcs.get(argv[0])
         if fn is not None:
             self.call_function(fn, stdin, st)
