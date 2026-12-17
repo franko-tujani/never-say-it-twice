@@ -171,6 +171,43 @@ class TestDirectory(Dirs):
     def test_a_function_defined_in_an_unknown_directory_moves_its_caller(self):  # fix round 2, N3
         self.assertDir('cd "$X"; f() { cd sub; }; cd %s; f; git commit -F notes.txt' % self.r, None)
 
+    def test_what_names_the_command_is_what_moves(self):  # fix round 3, M1
+        for cmd in ("for i in 1 2; do git commit -F notes.txt; \\cd sub; done",
+                    'for i in 1 2; do git commit -F notes.txt; "cd" sub; done',
+                    "for i in 1 2; do git commit -F notes.txt; command -p cd sub; done",
+                    "for i in 1 2; do git commit -F notes.txt; f() { cd sub; }; f; done",
+                    "while true; do git commit -F notes.txt; f() { cd sub; }; f; done",
+                    "for i in 1 2; do git commit -F notes.txt; f; f() { cd sub; }; done",
+                    'for i in 1 2; do git commit -F notes.txt; $X sub; done'):
+            with self.subTest(cmd):
+                self.assertDir(cmd, None)
+        self.assertDir("for i in 1 2; do git commit -F notes.txt; env cd sub; done", self.r)  # not the builtin
+
+    def test_a_recursive_function_called_elsewhere_is_read(self):  # fix round 3, M2
+        cmd = "f() { git commit -F notes.txt; f; }; cd sub; f"
+        write(self.r, "notes.txt", SHORT["commit"])
+        write(self.r / "sub", "notes.txt", LONG["commit"][0])
+        self.assertIn(LONG["commit"][1], bash(cmd, self.r, claude_dir(self)).deny or "")
+        write(self.r / "sub", "notes.txt", SHORT["commit"])
+        self.assertAllowed(bash(cmd, self.r, claude_dir(self)))
+        self.assertAllowed(bash("f() { git commit -m x; f; }; cd sub; f", self.r, claude_dir(self)))
+
+    def test_a_helper_called_many_times_is_read(self):  # fix round 3, M2
+        calls = "f a; " * 33
+        self.assertDir("f() { echo; }; cd sub; %sgit commit -F notes.txt" % calls, self.r / "sub")
+        self.assertDir('f() { echo; }; cd "$(git rev-parse --show-toplevel)"; %sgit commit -F notes.txt' % calls,
+                       None)
+
+    def test_eval_runs_in_this_shell(self):  # fix round 3, M3
+        self.assertDir("eval 'cd sub'; git commit -F notes.txt", self.r / "sub")
+        self.assertDir("eval cd sub; git commit -F notes.txt", self.r / "sub")
+        self.assertDir("bash -c 'cd sub'; git commit -F notes.txt", self.r)  # a child moves nothing
+        for cmd in ("for i in 1 2; do git commit -F notes.txt; eval 'cd sub'; done",
+                    "f() { eval 'cd sub'; }; f; git commit -F notes.txt",
+                    'eval "$X"; git commit -F notes.txt'):
+            with self.subTest(cmd):
+                self.assertDir(cmd, None)
+
     def test_cd_home(self):
         a = bash("cd ~ && git commit -F notes.txt", self.r, claude_dir(self))
         self.assertUnreadable(a, "/notes.txt: no such file or directory")
@@ -317,17 +354,22 @@ class TestCompoundCommands(Base):
         write(r, "x", LONG["comment"][0])
         wide = "f() { " + "f; " * 50 + "glab mr note 5; }; f < x"
         mutual = "".join("g%d() { %sglab mr note 5; }; " % (i, ("g%d; " % (i % 5 + 1)) * 50) for i in range(1, 6))
-        for cmd in (wide, mutual + "g1 < x"):  # fix round 2: past the limit, a line and exit 1
+        for cmd in (wide, mutual + "g1 < x"):  # fix round 3: each body is read once per context, in time
             start = time.monotonic()
             a = bash(cmd, r, claude_dir(self))
             self.assertLess(time.monotonic() - start, 5)
-            assertPastALimit(self, a)
+            self.assertIn("[comment] 91 words", a.deny or "")
 
-    def test_running_out_of_re_reads_never_skips_a_call(self):  # fix round 2, N3
+    def test_many_calls_in_one_context_are_read(self):  # fix round 3, M2
         r = repo(self)
         (r / "sub").mkdir()
-        write(r, "note.md", LONG["comment"][0])
         cmd = "g() { glab mr note 5; }; cd sub; " + "g; " * 32 + "cd ..; g < note.md"
+        self.assertReads(r, cmd, "comment", "note.md")
+
+    def test_running_out_of_re_reads_never_skips_a_call(self):  # fix round 2, N3; contexts since round 3
+        r = repo(self)
+        write(r, "note.md", LONG["comment"][0])
+        cmd = "g() { glab mr note 5; }; " + "".join("cd /d%d; g; " % i for i in range(33)) + "g < note.md"
         assertPastALimit(self, bash(cmd, r, claude_dir(self)))
 
 

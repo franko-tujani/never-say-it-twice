@@ -118,11 +118,18 @@ def _is_top(chain: Chain) -> bool:
     return chain[2] != "&" and "||" not in chain[1]
 
 
+Context = Tuple[Optional[str], str, str, str, bool]  # a directory and a stdin source
+
+
+def _context(here: Optional[str], stdin: Stdin) -> Context:
+    return here, stdin.kind, stdin.text, stdin.path, stdin.path_exact
+
+
 @dataclass
 class _Func:
     name: str
     body: object
-    dir: Optional[str]  # the directory its body was read in
+    read_in: Set[Context]  # the directories and stdin sources its body was read with
 
 
 class _Walker:
@@ -165,7 +172,7 @@ class _Walker:
         elif kind == "Coproc":
             self.node(node.command, replace(st, shell=_Shell(st.shell.dir), top=False))
         elif kind == "Function":  # read where it is defined; again where it is called elsewhere or with stdin
-            self.funcs[node.name] = _Func(node.name, node.body, st.shell.dir)
+            self.funcs[node.name] = _Func(node.name, node.body, {_context(st.shell.dir, self.stdin([], st))})
             self.node(node.body, replace(st, shell=_Shell(st.shell.dir), top=False))
         elif hasattr(node, "redirects") and kind not in ("ArithmeticCommand", "ConditionalExpr"):
             self.compound(kind, node, replace(st, stdin=self.stdin(node.redirects, st)))
@@ -208,34 +215,48 @@ class _Walker:
         else:
             self.branches(st, [node.body])
 
-    def moves(self, node, explored: Optional[Set[str]] = None) -> bool:
-        """Whether node may move this shell's directory: a cd, pushd or popd it runs here, not in a
-        subshell, a pipe or the background, or a call of a function that does. Read from the tree alone;
-        each function's body is looked at once per question."""
+    def moves(self, node, explored: Optional[Set[str]] = None, local: Optional[Dict[str, list]] = None) -> bool:
+        """Whether node may move this shell's directory: a cd, pushd or popd builtin it runs here (not in a
+        subshell, a pipe or the background), an eval whose script does or cannot be read, a command whose
+        name is not exact, or a call of a function that does, known or defined in node. Commands are named
+        as the walk names them. Each function is looked at once per question."""
         explored = set() if explored is None else explored
+        local = _functions_in(node) if local is None else local
         kind = type(node).__name__
         if kind == "Command":
-            words = [w.value for w in node.words]
-            while words and (ASSIGNMENT.match(words[0]) or words[0] in ("command", "builtin")):
-                words = words[1:]
-            if not words:
+            words = self.words(node, {})
+            i, _, ext, fed = self.unwrap(list(words), None)
+            if i < 0 or i >= len(words) or fed:
+                return False  # nothing runs here, or a program xargs runs
+            if not words[i][1]:
+                return True  # cannot tell
+            argv0, args = words[i][0], words[i + 1:]
+            name = os.path.basename(argv0).lower()
+            if name in MOVERS:
+                return _builtin(argv0, ext)
+            if name == "eval" and args:
+                if not all(ok for _, ok in args):
+                    return True
+                try:
+                    nodes = parse_source(" ".join(t for t, _ in args))
+                except Unparsable:
+                    return False
+                return any(self.moves(n, explored, local) for n in nodes)
+            bodies = local.get(argv0, []) + ([self.funcs[argv0].body] if argv0 in self.funcs else [])
+            if not bodies or argv0 in explored:
                 return False
-            fn = self.funcs.get(words[0])
-            if fn is not None:
-                if fn.name in explored:
-                    return False  # already looked at in this question
-                explored.add(fn.name)
-                return self.moves(fn.body, explored)
-            return words[0] in MOVERS
+            explored.add(argv0)
+            return any(self.moves(b, explored, {**local, **_functions_in(b)}) for b in bodies)
         if kind == "List":
-            return any(self.moves(n, explored) for chain in _chains([node]) if chain[2] != "&" for n in chain[0])
+            return any(self.moves(n, explored, local) for chain in _chains([node]) if chain[2] != "&"
+                       for n in chain[0])
         if kind in ("Negation", "Time"):
-            return self.moves(node.pipeline, explored)
+            return self.moves(node.pipeline, explored, local)
         if kind == "Case":
-            return any(p.body is not None and self.moves(p.body, explored) for p in node.patterns)
+            return any(p.body is not None and self.moves(p.body, explored, local) for p in node.patterns)
         if kind in ("Subshell", "Function", "Pipeline", "Coproc"):
             return False  # runs apart, or is only defined
-        return any(getattr(node, a, None) is not None and self.moves(getattr(node, a), explored)
+        return any(getattr(node, a, None) is not None and self.moves(getattr(node, a), explored, local)
                    for a in ("condition", "then_body", "else_body", "body"))
 
     def branches(self, st: _State, bodies: list) -> None:
@@ -267,13 +288,12 @@ class _Walker:
                 inner = replace(st, shell=_Shell(st.shell.dir))
                 self.deeper(lambda: self.node(part.command, inner))
 
-    def script(self, text: str, at: Optional[str], stdin: Stdin) -> None:
-        """A script given to a shell or eval, read in the directory the call runs in."""
+    def script(self, text: str, st: _State) -> None:
+        """A script given to a shell (in a child's state) or to eval (in this shell's)."""
         try:
             nodes = parse_source(text)
         except Unparsable:
             return
-        st = _State(_Shell(at), stdin=stdin)
 
         def walk() -> None:
             for chain in _chains(nodes):
@@ -285,15 +305,20 @@ class _Walker:
         targets = [r.target for r in node.redirects or [] if type(r).__name__ == "Redirect"]
         for word in list(node.words) + targets:  # bash runs them before the command
             self.substitutions(word, st)
+        self.simple(self.words(node, values), self.stdin(node.redirects, st, values), st)
+
+    def words(self, node, values: Dict[str, str]) -> List[Word]:
+        """A simple command's words after its NAME=value words, as written ("a=b" quoted is a command)."""
         lead = 0
         while lead < len(node.words) and ASSIGNMENT.match(node.words[lead].value):
-            lead += 1  # NAME=value before the command, as written: "a=b" quoted is a command name
-        words = [unquote(word, self.home, values) for word in node.words[lead:]]
-        self.simple(words, self.stdin(node.redirects, st, values), st)
+            lead += 1
+        return [unquote(word, self.home, values) for word in node.words[lead:]]
 
-    def simple(self, words: List[Word], stdin: Stdin, st: _State) -> None:
-        """One simple command: the wrappers removed (Go's simple()), then what its name does."""
-        at, i, ext, fed = st.shell.dir, 0, False, False
+    def unwrap(self, words: List[Word], at: Optional[str]) -> Tuple[int, Optional[str], bool, bool]:
+        """The wrappers removed, as Go's simple() does: the index of the command's name (-1 for env -S,
+        which splits a script that is not read), its directory, whether a program runs it, and whether
+        xargs does."""
+        i, ext, fed = 0, False, False
         while i < len(words) and words[i][1]:
             name = os.path.basename(words[i][0]).lower()
             if name not in WRAPPERS:
@@ -303,7 +328,7 @@ class _Walker:
                 ext = True
                 i, at = self.env(words, i + 1, at)
                 if i < 0:
-                    return  # env -S splits a script: not read
+                    break
             elif name == "sudo":
                 ext = True
                 i, at = self.options(words, i + 1, SUDO_VALUE_OPTS, at, ("-D", "--chdir"))
@@ -321,15 +346,20 @@ class _Walker:
             else:  # time, command and builtin run a builtin in this shell; by path they are programs
                 ext = ext or by_path or name in ("nohup", "exec")
                 i = self.options(words, i + 1, ("-f", "-o", "-a"), at)[0]
-        if i >= len(words) or not words[i][1]:
+        return i, at, ext, fed
+
+    def simple(self, words: List[Word], stdin: Stdin, st: _State) -> None:
+        """One simple command: the wrappers removed, then what its name does."""
+        i, at, ext, fed = self.unwrap(words, st.shell.dir)
+        if i < 0 or i >= len(words) or not words[i][1]:
             return  # nothing runs, or a command whose name is not exact: not read
         words = words[i:]
         argv, exact = [w[0] for w in words], [w[1] for w in words]
         name = os.path.basename(argv[0]).lower()
         if fed:
             stdin = Stdin("inexact")  # xargs runs it: no stdin the reader can know
-        if name in ("cd", "pushd", "popd"):
-            if not ext and "/" not in argv[0] and argv[0] == argv[0].lower():  # only the builtin moves it
+        if name in MOVERS:
+            if _builtin(argv[0], ext):  # only the builtin moves it
                 self.chdir(name, words[1:], st)
             return
         if name == "git":
@@ -337,12 +367,15 @@ class _Walker:
         self.calls.append(Call(argv=argv, exact=exact, dir=at, stdin=stdin))
         if fed:
             return  # a script or function xargs runs is not read
-        if name in SHELLS:
+        if name in SHELLS:  # a child: it moves nothing here
             found = _shell_script(argv[1:])
             if found is not None and exact[found[0] + 1]:
-                self.script(found[1], at, stdin)
-        elif name == "eval" and len(argv) > 1 and all(exact[1:]):
-            self.script(" ".join(argv[1:]), at, stdin)
+                self.script(found[1], _State(_Shell(at), stdin=stdin))
+        elif name == "eval" and len(argv) > 1:  # runs in this shell: its cd moves it
+            if all(exact[1:]):
+                self.script(" ".join(argv[1:]), replace(st, stdin=stdin, piped=False, top=False))
+            else:
+                st.shell.dir = None  # not read, and it may move the shell
         fn = self.funcs.get(argv[0])
         if fn is not None:
             self.call_function(fn, stdin, st)
@@ -351,10 +384,12 @@ class _Walker:
         """A call of a function: its body read again with the call's stdin source, or from a directory
         other than the one it was read in. A body that moves the directory leaves the caller's unknown."""
         here = st.shell.dir
-        if stdin.kind != "none" or here is None or here != fn.dir:
+        context = _context(here, stdin)
+        if context not in fn.read_in:  # once per directory and stdin source
             if self.rereads >= MAX_REREADS:
-                raise ReadLimit("the command calls its functions too many times to read")
+                raise ReadLimit("the command calls its functions in too many places to read")
             self.rereads += 1
+            fn.read_in.add(context)
             inner = _State(_Shell(here), stdin=stdin)
             self.deeper(lambda: self.node(fn.body, inner))
         if self.moves(fn.body, {fn.name}):
@@ -486,6 +521,27 @@ class _Walker:
         if st.stdin.kind != "none":
             return st.stdin
         return Stdin("inexact") if st.piped else Stdin()
+
+
+def _builtin(argv0: str, ext: bool) -> bool:
+    """Whether a command word names a shell builtin: written bare and in lower case, not run by a program."""
+    return not ext and "/" not in argv0 and argv0 == argv0.lower()
+
+
+def _functions_in(node) -> Dict[str, list]:
+    """The functions defined anywhere under node: name -> bodies."""
+    out: Dict[str, list] = {}
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if type(n).__name__ == "Function":
+            out.setdefault(n.name, []).append(n.body)
+        for value in vars(n).values():
+            if isinstance(value, list):
+                stack.extend(v for v in value if hasattr(v, "kind"))
+            elif hasattr(value, "kind"):
+                stack.append(value)
+    return out
 
 
 def _resolve(at: Optional[str], word: Word) -> Optional[str]:
