@@ -42,7 +42,7 @@ def known_variables(statements: List[Tuple[object, bool]], home: str) -> Dict[st
                     found[m.group(1)] = (pos, text)
     sets: Dict[str, int] = {}
     barred: Set[str] = set()
-    for node in _all_nodes([node for node, _ in statements]):
+    for node in all_nodes([node for node, _ in statements]):
         kind = type(node).__name__
         if kind == "Command":
             if not _command_sets(node, home, sets, barred):
@@ -154,7 +154,7 @@ def _setter_names(name: str, args: List[Word]) -> Optional[List[str]]:
     return out if all(add(w) for w in operands) else None
 
 
-def _all_nodes(roots: list) -> Iterator:
+def all_nodes(roots: list) -> Iterator:
     """Every node under roots, words and their substitutions included."""
     stack = list(reversed(roots))
     while stack:

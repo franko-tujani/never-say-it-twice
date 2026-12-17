@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from voicelib.posts import GIT_VALUE_OPTS
-from voicelib.variables import ASSIGNMENT, WRAPPERS, known_variables
+from voicelib.variables import ASSIGNMENT, WRAPPERS, all_nodes, known_variables
 from voicelib.words import heredoc_text, unquote
 
 MAX_DEPTH = 5  # scripts, substitutions and function calls read inside each other
@@ -84,8 +84,10 @@ Chain = Tuple[list, List[str], str]  # an and-or list: its commands, the operato
 
 def read(command: str, cwd: Optional[str], home: str) -> List[Call]:
     """The calls command makes, in order, starting in cwd. Raises Unparsable."""
-    chains = _chains(parse_source(command))
+    nodes = parse_source(command)
+    chains = _chains(nodes)
     walker = _Walker(home, known_variables([(n, _is_top(c)) for c in chains for n in c[0]], home))
+    walker.learn(nodes)
     state = _State(_Shell(cwd), top=True)
     for chain in chains:
         walker.chain(chain, state, top_level=True)
@@ -125,13 +127,6 @@ def _context(here: Optional[str], stdin: Stdin) -> Context:
     return here, stdin.kind, stdin.text, stdin.path, stdin.path_exact
 
 
-@dataclass
-class _Func:
-    name: str
-    body: object
-    read_in: Set[Context]  # the directories and stdin sources its body was read with
-
-
 class _Walker:
     def __init__(self, home: str, known: Dict[str, Tuple[int, str]]):
         self.home = home
@@ -139,7 +134,10 @@ class _Walker:
         self.pos = 0  # the top-level position being walked
         self.depth = 0
         self.rereads = 0
-        self.funcs: Dict[str, _Func] = {}
+        self.bodies: Dict[str, list] = {}  # every function the command defines anywhere: name -> bodies
+        self.read_in: Dict[int, Set[Context]] = {}  # a body's id -> the contexts it was read with
+        self.scripts: Dict[str, Optional[list]] = {}  # a script's text -> its nodes, None when unparsable
+        self.movers: Dict[str, bool] = {}  # a function name -> whether a call of it may move the caller
         self.calls: List[Call] = []
 
     def chain(self, chain: Chain, st: _State, top_level: bool = False) -> None:
@@ -171,9 +169,8 @@ class _Walker:
             self.node(node.pipeline, st)
         elif kind == "Coproc":
             self.node(node.command, replace(st, shell=_Shell(st.shell.dir), top=False))
-        elif kind == "Function":  # read where it is defined; again where it is called elsewhere or with stdin
-            self.funcs[node.name] = _Func(node.name, node.body, {_context(st.shell.dir, self.stdin([], st))})
-            self.node(node.body, replace(st, shell=_Shell(st.shell.dir), top=False))
+        elif kind == "Function":  # read where it is defined; a call reads it where it may run
+            self.body(node.body, st.shell.dir, self.stdin([], st), called=False)
         elif hasattr(node, "redirects") and kind not in ("ArithmeticCommand", "ConditionalExpr"):
             self.compound(kind, node, replace(st, stdin=self.stdin(node.redirects, st)))
         # Empty, Comment, (( )) and [[ ]] are not read
@@ -215,48 +212,89 @@ class _Walker:
         else:
             self.branches(st, [node.body])
 
-    def moves(self, node, explored: Optional[Set[str]] = None, local: Optional[Dict[str, list]] = None) -> bool:
+    def learn(self, nodes: Sequence, depth: int = 0) -> None:
+        """Before a call in nodes is read: every function they define anywhere, the scripts of their exact
+        evals included (MAX_DEPTH deep, as the walk reads them). A call of a name is then a call of every
+        body defined under it, whatever order the walk meets the definitions in. Learned before the walk:
+        the command. Learned later: a child shell's script, whose functions only that child can call."""
+        for node in all_nodes(nodes):
+            kind = type(node).__name__
+            if kind == "Function":
+                self.bodies.setdefault(node.name, []).append(node.body)
+                self.movers.clear()
+            elif kind == "Command":
+                argv0, args = self.named(node)[:2]
+                text = _eval_script(args) if os.path.basename(argv0).lower() == "eval" else None
+                if text is not None and text not in self.scripts:
+                    if depth >= MAX_DEPTH:
+                        raise ReadLimit("the command is nested too deeply to read")
+                    self.parsed(text, depth + 1)
+
+    def parsed(self, text: str, depth: int = 0) -> Optional[list]:
+        """A script's nodes, parsed once and learned before they are read; None when bash rejects it."""
+        if text not in self.scripts:
+            try:
+                nodes: Optional[list] = parse_source(text)
+            except Unparsable:
+                nodes = None
+            self.scripts[text] = nodes
+            self.learn(nodes or [], depth)
+        return self.scripts[text]
+
+    def named(self, node) -> Tuple[str, List[Word], bool, bool]:
+        """A simple command as the walk names it, no variable known: the word that names it ("" when
+        nothing is read: no command, env -S, a name that is not exact), its arguments, whether a program
+        runs it, and whether xargs does."""
+        words = self.words(node, {})
+        i, _, ext, fed = self.unwrap(words, None)
+        if i < 0 or i >= len(words) or not words[i][1]:
+            return "", [], ext, fed
+        return words[i][0], words[i + 1:], ext, fed
+
+    def moves(self, node, explored: Optional[Set[str]] = None) -> bool:
         """Whether node may move this shell's directory: a cd, pushd or popd builtin it runs here (not in a
-        subshell, a pipe or the background), an exact eval script that does, or a call of a function that
-        does, known or defined in node. Commands are named as the walk names them; one it does not read (a
-        name or eval script that is not exact) moves nothing, as the spec's list says. Each function is
-        looked at once per question."""
+        subshell, a pipe or the background), an exact script the eval builtin runs that does, or a call of
+        a name some function that does is defined under. Commands are named as the walk names them; one it
+        does not read (a name or eval script that is not exact) moves nothing, as the spec's list says.
+        Each function name is looked at once per question."""
         explored = set() if explored is None else explored
-        local = _functions_in(node) if local is None else local
         kind = type(node).__name__
         if kind == "Command":
-            words = self.words(node, {})
-            i, _, ext, fed = self.unwrap(list(words), None)
-            if i < 0 or i >= len(words) or fed or not words[i][1]:
-                return False  # nothing runs here, a program xargs runs, or a command that is not read
-            argv0, args = words[i][0], words[i + 1:]
+            argv0, args, ext, fed = self.named(node)
+            if not argv0 or fed:
+                return False  # nothing is read here, or a program xargs runs
             name = os.path.basename(argv0).lower()
             if name in MOVERS:
                 return _builtin(argv0, ext)
-            if name == "eval" and args:
-                if not all(ok for _, ok in args):
-                    return False  # not read
-                try:
-                    nodes = parse_source(" ".join(t for t, _ in args))
-                except Unparsable:
-                    return False
-                return any(self.moves(n, explored, local) for n in nodes)
-            bodies = local.get(argv0, []) + ([self.funcs[argv0].body] if argv0 in self.funcs else [])
-            if not bodies or argv0 in explored:
-                return False
-            explored.add(argv0)
-            return any(self.moves(b, explored, {**local, **_functions_in(b)}) for b in bodies)
+            if name == "eval" and _builtin(argv0, ext):
+                text = _eval_script(args)
+                return text is not None and any(self.moves(n, explored) for n in self.parsed(text) or [])
+            return self.call_moves(argv0, explored)
         if kind == "List":
-            return any(self.moves(n, explored, local) for chain in _chains([node]) if chain[2] != "&"
-                       for n in chain[0])
+            return any(self.moves(n, explored) for chain in _chains([node]) if chain[2] != "&" for n in chain[0])
         if kind in ("Negation", "Time"):
-            return self.moves(node.pipeline, explored, local)
+            return self.moves(node.pipeline, explored)
         if kind == "Case":
-            return any(p.body is not None and self.moves(p.body, explored, local) for p in node.patterns)
+            return any(p.body is not None and self.moves(p.body, explored) for p in node.patterns)
         if kind in ("Subshell", "Function", "Pipeline", "Coproc"):
             return False  # runs apart, or is only defined
-        return any(getattr(node, a, None) is not None and self.moves(getattr(node, a), explored, local)
+        return any(getattr(node, a, None) is not None and self.moves(getattr(node, a), explored)
                    for a in ("condition", "then_body", "else_body", "body"))
+
+    def call_moves(self, name: str, explored: Optional[Set[str]] = None) -> bool:
+        """Whether a call of name may move the caller's directory: a body defined under it, anywhere in the
+        command, may. Asked on its own (no explored), the answer is kept."""
+        if name not in self.bodies:
+            return False
+        if name in self.movers:
+            return self.movers[name]
+        if explored is None:
+            self.movers[name] = self.call_moves(name, set())
+            return self.movers[name]
+        if name in explored:
+            return False
+        explored.add(name)
+        return any(self.moves(body, explored) for body in self.bodies[name])
 
     def branches(self, st: _State, bodies: list) -> None:
         """Bodies that may or may not run, each from st's directory: after them it is unknown when one
@@ -289,9 +327,8 @@ class _Walker:
 
     def script(self, text: str, st: _State) -> None:
         """A script given to a shell (in a child's state) or to eval (in this shell's)."""
-        try:
-            nodes = parse_source(text)
-        except Unparsable:
+        nodes = self.parsed(text)
+        if nodes is None:
             return
 
         def walk() -> None:
@@ -342,8 +379,9 @@ class _Walker:
             elif name == "xargs":
                 ext = fed = True
                 i = self.xargs(words, i + 1)
-            else:  # time, command and builtin run a builtin in this shell; by path they are programs
-                ext = ext or by_path or name in ("nohup", "exec")
+            else:  # command and builtin run a builtin in this shell; by path they are programs. The word
+                # time is the program too: the keyword is a Time node, never a word
+                ext = ext or by_path or name in ("nohup", "exec", "time")
                 i = self.options(words, i + 1, ("-f", "-o", "-a"), at)[0]
         return i, at, ext, fed
 
@@ -370,26 +408,41 @@ class _Walker:
             found = _shell_script(argv[1:])
             if found is not None and exact[found[0] + 1]:
                 self.script(found[1], _State(_Shell(at), stdin=stdin))
-        elif name == "eval" and len(argv) > 1 and all(exact[1:]):  # runs in this shell: its cd moves it
-            self.script(" ".join(argv[1:]), replace(st, stdin=stdin, piped=False, top=False))
-        fn = self.funcs.get(argv[0])
-        if fn is not None:
-            self.call_function(fn, stdin, st)
+        elif name == "eval" and _eval_script(words[1:]) is not None:
+            # the builtin runs it in this shell, where its cd moves it; a program named eval is a child
+            mine = replace(st, stdin=stdin, piped=False, top=False)
+            self.script(" ".join(argv[1:]), mine if _builtin(argv[0], ext) else _State(_Shell(at), stdin=stdin))
+        self.call(argv[0], stdin, st)
 
-    def call_function(self, fn: _Func, stdin: Stdin, st: _State) -> None:
-        """A call of a function: its body read again with the call's stdin source, or from a directory
-        other than the one it was read in. A body that moves the directory leaves the caller's unknown."""
+    def call(self, name: str, stdin: Stdin, st: _State) -> None:
+        """A call of a name functions are defined under: every body it may run is read from the caller's
+        directory with the call's stdin source. When one may move the directory, the caller's is unknown
+        after the call."""
         here = st.shell.dir
-        context = _context(here, stdin)
-        if context not in fn.read_in:  # once per directory and stdin source
-            if self.rereads >= MAX_REREADS:
-                raise ReadLimit("the command calls its functions in too many places to read")
-            self.rereads += 1
-            fn.read_in.add(context)
-            inner = _State(_Shell(here), stdin=stdin)
-            self.deeper(lambda: self.node(fn.body, inner))
-        if self.moves(fn.body, {fn.name}):
+        for body in tuple(self.bodies.get(name, ())):
+            self.body(body, here, stdin, called=True)
+        if self.call_moves(name):
             st.shell.dir = None
+
+    def body(self, body, here: Optional[str], stdin: Stdin, called: bool) -> None:
+        """A function's body, read once per directory and stdin source: the bodies a name may run are
+        known before the walk, so a second read would give the same calls. A read at a call counts against
+        the depth, and against MAX_REREADS when the body was read before (a call written above the
+        definition is its first read)."""
+        context = _context(here, stdin)
+        seen = self.read_in.setdefault(id(body), set())
+        if context in seen:
+            return
+        again = called and len(seen) > 0
+        if again and self.rereads >= MAX_REREADS:
+            raise ReadLimit("the command calls its functions in too many places to read")
+        self.rereads += again
+        seen.add(context)  # before the read: a body that calls itself stops here
+        inner = _State(_Shell(here), stdin=stdin)
+        if called:
+            self.deeper(lambda: self.node(body, inner))
+        else:
+            self.node(body, inner)
 
     def env(self, words: List[Word], i: int, at: Optional[str]) -> Tuple[int, Optional[str]]:
         """env's assignments and options from i: the index of its command, and its directory; -1 for -S."""
@@ -524,20 +577,9 @@ def _builtin(argv0: str, ext: bool) -> bool:
     return not ext and "/" not in argv0 and argv0 == argv0.lower()
 
 
-def _functions_in(node) -> Dict[str, list]:
-    """The functions defined anywhere under node: name -> bodies."""
-    out: Dict[str, list] = {}
-    stack = [node]
-    while stack:
-        n = stack.pop()
-        if type(n).__name__ == "Function":
-            out.setdefault(n.name, []).append(n.body)
-        for value in vars(n).values():
-            if isinstance(value, list):
-                stack.extend(v for v in value if hasattr(v, "kind"))
-            elif hasattr(value, "kind"):
-                stack.append(value)
-    return out
+def _eval_script(args: List[Word]) -> Optional[str]:
+    """The script eval runs: its words joined, when there are some and all are exact."""
+    return " ".join(t for t, _ in args) if args and all(ok for _, ok in args) else None
 
 
 def _resolve(at: Optional[str], word: Word) -> Optional[str]:

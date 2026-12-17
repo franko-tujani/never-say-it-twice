@@ -105,7 +105,9 @@ class TestDirectory(Dirs):
     def test_only_the_cd_builtin_moves_the_directory(self):  # Go's TestCdRunByAnExternalWrapperChangesNothing
         for cmd in ("env cd {out}; git commit -F notes.txt", "sudo cd {out}; git commit -F notes.txt",
                     "/usr/bin/cd {out}; git commit -F notes.txt", "CD {out}; git commit -F notes.txt",
-                    "exec cd {out}; git commit -F notes.txt"):
+                    "exec cd {out}; git commit -F notes.txt",
+                    "command time cd {out}; git commit -F notes.txt",  # fix round 4: time as a word is the program
+                    "FOO=1 time cd {out}; git commit -F notes.txt"):
             with self.subTest(cmd):
                 self.assertDir(cmd, self.r)
         for cmd in ("command cd {out}; git commit -F notes.txt", "builtin cd {out}; git commit -F notes.txt",
@@ -214,6 +216,39 @@ class TestDirectory(Dirs):
             with self.subTest(cmd):
                 self.assertDir(cmd, None)
 
+    def test_a_function_defined_anywhere_may_be_the_one_called(self):  # fix round 4, findings 1 and 3
+        for cmd in ("while f; do git commit -F notes.txt; f() { cd sub; }; done",
+                    "until f; do git commit -F notes.txt; f() { cd sub; false; }; done",
+                    "for i in 1 2; do git commit -F notes.txt; eval 'f() { cd sub; }; f'; done",
+                    "for i in 1 2; do git commit -F notes.txt; eval 'f() { cd sub; }'; f; done",
+                    "for i in 1 2; do git commit -F notes.txt; eval \"eval 'f() { cd sub; }'\"; f; done",
+                    "while g; do git commit -F notes.txt; f() { cd sub; }; done; g() { f; }",
+                    "bash -c 'until f; do git commit -F notes.txt; f() { cd sub; false; }; done'"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, None)
+
+    def test_a_function_called_through_another_is_read_where_that_is_called(self):  # fix round 4, finding 2
+        cmd = "f() { g; }; cd sub; g() { git commit -F notes.txt; }; cd ..; f"
+        write(self.r / "sub", "notes.txt", SHORT["commit"])  # g is read where it is defined too
+        write(self.r, "notes.txt", LONG["commit"][0])
+        self.assertIn(LONG["commit"][1], bash(cmd, self.r, claude_dir(self)).deny or "")
+        write(self.r, "notes.txt", SHORT["commit"])
+        self.assertAllowed(bash(cmd, self.r, claude_dir(self)))
+
+    def test_a_function_may_call_many_defined_below_it(self):  # fix round 4: a body's first read is no re-read
+        calls = "".join("h%d; " % i for i in range(40))
+        helpers = "".join("h%d() { :; }; " % i for i in range(40))
+        self.assertDir("main() { %sgit commit -F notes.txt; }; %smain" % (calls, helpers), self.r)
+
+    def test_an_eval_a_program_runs_moves_nothing(self):  # fix round 4, finding 4
+        for cmd in ("sudo eval 'cd sub'; git commit -F notes.txt", "env eval 'cd sub'; git commit -F notes.txt",
+                    "/bin/eval 'cd sub'; git commit -F notes.txt",
+                    "for i in 1 2; do git commit -F notes.txt; env eval 'cd sub'; done"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, self.r)
+        self.assertDir("command eval 'cd sub'; git commit -F notes.txt", self.r / "sub")  # the builtin still
+        self.assertDir("cd sub && env eval 'git commit -F notes.txt'", self.r / "sub")  # its script is still read
+
     def test_cd_home(self):
         a = bash("cd ~ && git commit -F notes.txt", self.r, claude_dir(self))
         self.assertUnreadable(a, "/notes.txt: no such file or directory")
@@ -283,6 +318,10 @@ class TestScripts(Dirs):
         self.assertReads(self.r, "diff <(git commit -m '{text}') x", "commit")
         too_deep = "true $(true $(true $(true $(true $(true $(git commit -m '%s'))))))" % LONG["commit"][0]
         assertPastALimit(self, bash(too_deep, self.r, claude_dir(self)))  # fix round 2: never skipped
+
+    def test_eval_scripts_are_read_five_deep(self):  # fix round 4: knowing the functions keeps the walk's limit
+        self.assertDir("eval eval eval eval eval git commit -F notes.txt", self.r)
+        assertPastALimit(self, bash("eval eval eval eval eval eval git commit -F notes.txt", self.r, claude_dir(self)))
 
     def test_a_script_reads_the_stdin_it_is_given(self):  # Go's TestStdinSource and the hook's stdin rows
         self.assertReads(self.r, "bash -c 'glab mr note 5' < note.md", "comment", "note.md")
@@ -365,6 +404,15 @@ class TestCompoundCommands(Base):
             a = bash(cmd, r, claude_dir(self))
             self.assertLess(time.monotonic() - start, 5)
             self.assertIn("[comment] 91 words", a.deny or "")
+
+    def test_a_call_reads_every_body_its_name_may_run(self):  # fix round 4, finding 2
+        r = repo(self)
+        for cmd in ("g() { :; }; f() { g; }; f < note.md; g() { glab mr note 5; }; f < note.md",
+                    "f() { g < note.md; }; g() { glab mr note 5; }; f",
+                    "for i in 1 2; do f < note.md; f() { glab mr note 5; }; done",
+                    "g() { f < note.md; }; for i in 1 2; do g; eval 'f() { glab mr note 5; }'; done"):
+            with self.subTest(cmd):
+                self.assertReads(r, cmd, "comment", "note.md")
 
     def test_many_calls_in_one_context_are_read(self):  # fix round 3, M2
         r = repo(self)
