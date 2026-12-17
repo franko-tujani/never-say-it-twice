@@ -91,19 +91,37 @@ def git_subcommand(argv: List[str]) -> Tuple[str, List[str]]:
     return "", []
 
 
-def _name(call: Call) -> str:
+def name(call: Call) -> str:
     """The program's base name in lower case (macOS ignores case)."""
     return os.path.basename(call.argv[0]).lower() if call.argv else ""
 
 
+def repo_flag(call: Call) -> Tuple[str, bool, bool]:
+    """The repository the call names with -R or --repo: (value, exact, found). Go's repoFlag."""
+    argv = call.argv
+    for i in range(1, len(argv)):
+        a = argv[i]
+        if a == "--":
+            return "", False, False
+        if a in ("-R", "--repo"):
+            if i + 1 < len(argv):
+                return argv[i + 1], call.exact[i + 1], True
+            return "", False, True
+        if a.startswith("--repo="):
+            return a[len("--repo="):], call.exact[i], True
+        if a.startswith("-R"):
+            return a[2:], call.exact[i], True
+    return "", False, False
+
+
 def _match(call: Call) -> Tuple[Optional[Pattern], List[str]]:
-    name = _name(call)
-    if name == "git":
+    prog = name(call)
+    if prog == "git":
         sub, args = git_subcommand(call.argv)
         return (COMMIT, args) if sub == "commit" else (None, [])
     for p in TABLE:
         n = len(p.argv)
-        if len(call.argv) >= n and name == p.argv[0] and tuple(call.argv[1:n]) == p.argv[1:]:
+        if len(call.argv) >= n and prog == p.argv[0] and tuple(call.argv[1:n]) == p.argv[1:]:
             return p, call.argv[n:]
     return None, []
 
@@ -229,9 +247,10 @@ def _file_text(call: Call, file: str, exact: bool, home: str) -> Tuple[str, str]
     try:
         with open(file, encoding="utf-8", errors="replace", newline="") as f:
             return f.read(), ""
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError) as e:  # Go prints os.ReadFile's error: "open <path>: <reason>"
         reason = getattr(e, "strerror", None) or str(e)
-        return "", "the file %s cannot be read: %s" % (file, reason.lower())
+        op = "read" if isinstance(e, IsADirectoryError) else "open"  # Go opens a folder, then cannot read it
+        return "", "the file %s cannot be read: %s %s: %s" % (file, op, file, reason.lower())
 
 
 JSON_TYPES = {list: "an array", str: "a string", bool: "a boolean", int: "a number", float: "a number"}

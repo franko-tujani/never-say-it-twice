@@ -1,0 +1,301 @@
+"""The hook reads posts wherever a command runs them: after a cd, through wrappers, in nested scripts, in
+functions and compound commands, with stdin from an enclosing redirect, and through plain variables.
+
+Ports the voice side of Go's internal/shell tests (TestReadTracksDirectories,
+TestCdRunByAnExternalWrapperChangesNothing, TestReadUnwrapsWrappersAndShells, TestShellScriptsAndFedShells,
+TestStdinSource, TestReadFunctionFanOutUnreadable) and the rows of hook TestVoiceReadsGlabDescriptionFilesAndStdinPosts
+and TestHeredocAndFileBodies that need them. Every case runs the real hook: a long text refused with its
+count and a short one allowed, so a reader that skips the call fails.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import List, Optional
+
+from tests.support import bash, claude_dir, repo, temp_dir, words
+from tests.test_hook_bodies import FROM_STDIN, LONG, SHORT, Base, write
+
+UNKNOWN_DIR = "is relative to a directory that cannot be worked out; pass an absolute path"
+RUN_TIME_FILE = "is named at run time; pass a plain path"
+
+
+class Dirs(Base):
+    def setUp(self):
+        self.r = repo(self)
+        (self.r / "sub").mkdir()
+        (self.r / "a b").mkdir()
+        self.out = temp_dir(self)
+        self.places: List[Path] = [self.r, self.r / "sub", self.r / "a b", self.out]
+
+    def assertDir(self, cmd: str, where: Optional[Path]) -> None:
+        """cmd ends in `git commit -F notes.txt`: it reads where/notes.txt, or where is None and the
+        directory cannot be worked out."""
+        cmd = cmd.replace("{out}", str(self.out))
+        if where is None:
+            for p in self.places:
+                write(p, "notes.txt", SHORT["commit"])
+            self.assertUnreadable(bash(cmd, self.r, claude_dir(self)), UNKNOWN_DIR)
+            return
+        for here, elsewhere, want in ((LONG["commit"][0], SHORT["commit"], LONG["commit"][1]),
+                                      (SHORT["commit"], LONG["commit"][0], None)):
+            for p in self.places:
+                write(p, "notes.txt", here if p == where else elsewhere)
+            a = bash(cmd, self.r, claude_dir(self))
+            if want is None:
+                self.assertAllowed(a, cmd)
+            else:
+                self.assertIn(want, a.deny or "", cmd)
+
+
+class TestDirectory(Dirs):
+    def test_cd_then_a_relative_file(self):
+        self.assertDir("cd sub && git commit -F notes.txt", self.r / "sub")
+
+    def test_after_a_branch_that_moved_the_directory_is_unknown(self):
+        cmd = "if true; then cd sub; fi\ngit commit -F notes.txt"
+        self.assertIn("is relative to a directory that cannot be worked out; pass an absolute path",
+                      bash(cmd, self.r, claude_dir(self)).deny)
+
+    def test_git_dash_C_sets_the_calls_directory(self):
+        self.assertDir("git -C {out} commit -F notes.txt", self.out)
+        self.assertDir("git -C sub -C .. commit -F notes.txt", self.r)
+        self.assertDir("git -C sub status; git commit -F notes.txt", self.r)  # the call's own, not the shell's
+        self.assertDir('git -C "$D" commit -F notes.txt', None)
+
+    def test_the_directory_is_tracked(self):  # Go's TestReadTracksDirectories, voice side
+        sub, out = self.r / "sub", self.out
+        rows = (
+            ("cd sub; cd ..; git commit -F notes.txt", self.r),
+            ("cd sub\ngit commit -F notes.txt", sub),
+            ("cd 'a b' && git commit -F notes.txt", self.r / "a b"),
+            ("cd {out} && git commit -F notes.txt && echo done", out),
+            ('cd "$X" && git commit -F notes.txt', None),
+            ("cd - && git commit -F notes.txt", None),
+            ("popd; git commit -F notes.txt", None),
+            ("pushd {out}; popd; git commit -F notes.txt", None),  # Go knows the stack; the spec does not
+            ("pushd {out} && git commit -F notes.txt", None),
+            ("(cd {out}); git commit -F notes.txt", self.r),
+            ("(cd {out}; git commit -F notes.txt)", out),
+            ("cd {out} | true; git commit -F notes.txt", self.r),
+            ("x=$(cd {out}); git commit -F notes.txt", self.r),
+            ("cd {out} & git commit -F notes.txt", self.r),
+            ("bash -c 'cd {out} && git commit -F notes.txt'", out),
+            ("env -C {out} git commit -F notes.txt", out),
+            ("if true; then cd {out}; git commit -F notes.txt; fi", out),
+            ("while false; do cd {out}; done; git commit -F notes.txt", None),
+            ("case a in a) cd {out};; esac; git commit -F notes.txt", None),
+            ("test -d b || cd sub; git commit -F notes.txt", None),
+            ("cd sub && true; git commit -F notes.txt", None),
+            ('cd "$X"; cd sub; git commit -F notes.txt', None),
+            ('cd "$X"; cd {out}; git commit -F notes.txt', out),
+        )
+        for cmd, where in rows:
+            with self.subTest(cmd):
+                self.assertDir(cmd, where)
+
+    def test_only_the_cd_builtin_moves_the_directory(self):  # Go's TestCdRunByAnExternalWrapperChangesNothing
+        for cmd in ("env cd {out}; git commit -F notes.txt", "sudo cd {out}; git commit -F notes.txt",
+                    "/usr/bin/cd {out}; git commit -F notes.txt", "CD {out}; git commit -F notes.txt",
+                    "exec cd {out}; git commit -F notes.txt"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, self.r)
+        for cmd in ("command cd {out}; git commit -F notes.txt", "builtin cd {out}; git commit -F notes.txt",
+                    "time cd {out}; git commit -F notes.txt"):
+            with self.subTest(cmd):
+                self.assertDir(cmd, self.out)
+
+    def test_cd_home(self):
+        a = bash("cd ~ && git commit -F notes.txt", self.r, claude_dir(self))
+        self.assertUnreadable(a, "/notes.txt: no such file or directory")
+        self.assertNotIn(str(self.r), a.deny)
+
+    def test_a_relative_file_after_an_unknown_cd_is_refused(self):  # Go's TestExtractUnreadableBodies row
+        a = bash('cd "$X" && gh pr create --body-file rel.md', self.r, claude_dir(self))
+        self.assertUnreadable(a, '`gh pr create` --body-file: the file "rel.md" ' + UNKNOWN_DIR)
+        self.assertReads(self.r, 'cd "$X" && gh pr create --body-file {dir}/body.md', "pr", "body.md")
+
+
+class TestWrappers(Base):
+    def test_a_wrapped_commit_is_read(self):  # Go's TestReadUnwrapsWrappersAndShells
+        r = repo(self)
+        for prefix in ("env GIT_AUTHOR_NAME=x", "env -i PATH=/usr/bin", "env -u X", "/usr/bin/env", "sudo -u u",
+                       "sudo FOO=1", "timeout 5", "timeout -k 5 30", "nice -n 5", "nohup", "command", "exec",
+                       "time", "xargs -n 1", "FOO=1 BAR=2", "sudo -u u env A=1 timeout 5 nice"):
+            with self.subTest(prefix):
+                self.assertReads(r, prefix + " git commit -m '{text}'", "commit")
+
+    def test_xargs_gives_no_stdin_the_reader_knows(self):
+        r = repo(self)
+        write(r, "note.md", "done")
+        self.assertUnreadable(bash("echo 5 | xargs glab mr note", r, claude_dir(self)), FROM_STDIN)
+        self.assertUnreadable(bash("xargs glab mr note 5 < note.md", r, claude_dir(self)), FROM_STDIN)
+        self.assertReads(r, "echo 5 | xargs glab mr note -m '{text}'", "comment")
+
+    def test_a_script_built_at_run_time_is_not_read(self):  # situation 3
+        r, long = repo(self), LONG["commit"][0]
+        for cmd in ('bash -c "$script"', 'eval "$x"', '$GIT commit -m "%s"' % long, '"$D"/git commit -m "%s"' % long,
+                    "bash script.sh", "echo 'git commit -m \"%s\"' | sh" % long,
+                    "echo x | xargs sh -c 'git commit -m \"%s\"'" % long, "env -S 'git commit -m \"%s\"'" % long,
+                    "fish -c 'git commit -m \"%s\"'" % long):
+            with self.subTest(cmd[:30]):
+                self.assertAllowed(bash(cmd, r, claude_dir(self)))
+
+    def test_a_script_git_runs_is_not_read(self):  # the spec's list is closed; Go reads rebase --exec
+        r = repo(self)
+        write(r, "note.md", LONG["comment"][0])
+        for cmd in ("git rebase --exec 'glab mr note 5' main < note.md", "git rebase -x 'glab mr note 5' main < note.md"):
+            with self.subTest(cmd):
+                self.assertAllowed(bash(cmd, r, claude_dir(self)))
+
+
+class TestScripts(Dirs):
+    def test_bash_dash_c_is_read(self):  # Go's TestReadUnwrapsWrappersAndShells and TestShellScriptsAndFedShells
+        for cmd in ("bash -c 'git commit -m \"{text}\"'", "sh -c \"git commit -m '{text}'\"",
+                    "zsh -c 'git commit -m \"{text}\"'", "dash -c 'git commit -m \"{text}\"'",
+                    "ksh -c 'git commit -m \"{text}\"'", "/bin/bash -c 'git commit -m \"{text}\"'",
+                    "bash -c -- 'git commit -m \"{text}\"'", "bash -xc 'git commit -m \"{text}\"'",
+                    "bash -c -o pipefail 'git commit -m \"{text}\"'", "bash -e -c 'git commit -m \"{text}\"' name",
+                    "bash --command='git commit -m \"{text}\"'",
+                    "eval 'git commit -m \"{text}\"'", "eval git commit -m \"'{text}'\"",
+                    "bash -c 'git status; git commit -m \"{text}\"'",
+                    "bash -c \"bash -c 'git commit -m \\\"{text}\\\"'\""):
+            with self.subTest(cmd[:30]):
+                self.assertReads(self.r, cmd, "commit")
+
+    def test_a_script_runs_in_the_callers_directory(self):
+        self.assertDir("cd sub && bash -c 'git commit -F notes.txt'", self.r / "sub")
+        self.assertDir("cd sub && eval 'git commit -F notes.txt'", self.r / "sub")
+
+    def test_substitutions_are_read_five_deep(self):
+        self.assertReads(self.r, "echo \"$(git commit -m '{text}')\"", "commit")
+        self.assertReads(self.r, "true $(true $(true $(true $(true $(git commit -m '{text}')))))", "commit")
+        self.assertReads(self.r, "diff <(git commit -m '{text}') x", "commit")
+        too_deep = "true $(true $(true $(true $(true $(true $(git commit -m '%s'))))))" % LONG["commit"][0]
+        self.assertAllowed(bash(too_deep, self.r, claude_dir(self)))
+
+    def test_a_script_reads_the_stdin_it_is_given(self):  # Go's TestStdinSource and the hook's stdin rows
+        self.assertReads(self.r, "bash -c 'glab mr note 5' < note.md", "comment", "note.md")
+        self.assertReads(self.r, "sh -c 'glab mr note 5' <<'EOF'\n{text}\nEOF", "comment")
+        for cmd in ("cat x | bash -c 'glab mr note 5'", "bash -c 'cat x | glab mr note 5'"):
+            with self.subTest(cmd):
+                self.assertUnreadable(bash(cmd, self.r, claude_dir(self)), FROM_STDIN)
+        self.assertAllowed(bash("bash -c 'glab mr note 5'", self.r, claude_dir(self)))
+
+
+class TestCompoundCommands(Base):
+    def test_a_commit_in_a_loop_or_function_is_read(self):
+        r = repo(self)
+        c = "git commit -m '{text}'"
+        for cmd in ("for i in 1; do %s; done", "while true; do %s; break; done", "until false; do %s; done",
+                    "for ((i=0; i<1; i++)); do %s; done", "select x in a; do %s; done",
+                    "if true; then %s; fi", "if false; then :; else %s; fi", "if false; then :; elif true; then %s; fi",
+                    "case a in b) ;; a) %s;; esac", "f() { %s; }", "function f { %s; }", "f() { %s; }; f",
+                    "{ %s; }", "( %s )", "! %s", "time %s", "coproc %s", "%s &", "true && %s || false",
+                    "[[ -n x ]] && %s"):
+            cmd = cmd % c
+            with self.subTest(cmd):
+                self.assertReads(r, cmd, "commit")
+
+    FILE_ROWS = (  # the text is in note.md
+        "{ glab mr note 5; } < note.md",
+        "while true; do glab mr note 5; done < note.md",
+        "for i in 1; do glab mr note 5; done < note.md",
+        "if true; then glab mr note 5; fi < note.md",
+        "case a in a) glab mr note 5;; esac < note.md",
+        "( glab mr note 5 ) < note.md",
+        "{ glab mr note 5 < note.md; } < none.md",
+        "{ echo; { glab mr note 5; }; } < note.md",
+        "f() { glab mr note 5; }; f < note.md",
+        "f() { glab mr note 5; } < note.md; f",
+        "f() { g; }; g() { glab mr note 5; }; f < note.md",
+        "cat x | { glab mr note 5; } < note.md",
+    )
+    TEXT_ROWS = (
+        "( glab mr note 5 ) <<'EOF'\n{text}\nEOF",
+        "for i in 1; do glab mr note 5; done <<< '{text}'",
+        "{ glab mr note 5 <<< '{text}'; } < none.md",
+        "f() { glab mr note 5; }; f <<'EOF'\n{text}\nEOF",
+    )
+
+    def test_an_enclosing_redirect_feeds_stdin(self):  # Go's TestStdinSource, the hook's stdin rows
+        r = repo(self)
+        for cmd in self.FILE_ROWS:
+            with self.subTest(cmd):
+                self.assertReads(r, cmd, "comment", "note.md")
+        (r / "sub").mkdir()
+        self.assertReads(r, "cd sub && { glab mr note 5; } < note.md", "comment", "sub/note.md")
+        for cmd in self.TEXT_ROWS:
+            with self.subTest(cmd[:30]):
+                self.assertReads(r, cmd, "comment")
+
+    def test_the_nearest_source_wins_and_a_pipe_drops_what_came_from_outside(self):
+        r = repo(self)
+        write(r, "note.md", LONG["comment"][0])
+        for cmd in ("{ cat x | glab mr note 5; } < note.md", "cat f | { echo; glab mr note 5; }",
+                    "f() { glab mr note 5; }; cat x | f", "while true; do cat x | glab mr note 5; done < note.md"):
+            with self.subTest(cmd):
+                self.assertUnreadable(bash(cmd, r, claude_dir(self)), FROM_STDIN)
+
+    def test_a_redirect_feeds_only_what_it_encloses(self):
+        r = repo(self)
+        write(r, "note.md", LONG["comment"][0])
+        for cmd in ("{ true; } < note.md; glab mr note 5", "f() { glab mr note 5; }; f",
+                    "f() { glab mr note 5; }; true < note.md; f", "{ glab mr note 5; } <<'EOF'\ndone and in QA\nEOF"):
+            with self.subTest(cmd):
+                self.assertAllowed(bash(cmd, r, claude_dir(self)))
+
+    def test_a_function_that_calls_itself_is_read_in_time(self):  # Go's TestReadFunctionFanOutUnreadable
+        r = repo(self)
+        write(r, "x", LONG["comment"][0])
+        wide = "f() { " + "f; " * 50 + "glab mr note 5; }; f < x"
+        mutual = "".join("g%d() { %sglab mr note 5; }; " % (i, ("g%d; " % (i % 5 + 1)) * 50) for i in range(1, 6))
+        for cmd in (wide, mutual + "g1 < x"):
+            start = time.monotonic()
+            a = bash(cmd, r, claude_dir(self))
+            self.assertLess(time.monotonic() - start, 5)
+            self.assertIn("[comment] 91 words", a.deny or "")
+
+
+class TestVariables(Base):
+    def test_a_variable_set_to_plain_text_names_the_file(self):
+        r, claude = repo(self), claude_dir(self)
+        write(r, "notes.txt", "fix: x\n\n" + words(51))
+        cmd = "f=%s/notes.txt\ngit commit -F \"$f\"" % r
+        self.assertIn("[commit] body is 51 words, max 50", bash(cmd, r, claude).deny)
+
+    def test_where_a_plain_variable_is_read(self):
+        r = repo(self)
+        (r / "sub").mkdir()
+        for cmd in ('f=notes.txt; git commit -F "$f"', 'f=notes.txt && git commit -F "$f"',
+                    'f=notes.txt; git commit -F ${f}', "f='notes.txt'; (git commit -F \"$f\")",
+                    'f=notes.txt; echo "$(git commit -F "$f")"', 'f="{dir}/notes.txt"; cd /; git commit -F "$f"'):
+            with self.subTest(cmd):
+                self.assertReads(r, cmd, "commit", "notes.txt")
+        self.assertReads(r, 'd=sub; cd "$d" && git commit -F notes.txt', "commit", "sub/notes.txt")
+        self.assertReads(r, "m='{text}'; git commit -m \"$m\"", "commit")
+
+    def test_variables_that_do_not_qualify(self):
+        r, claude = repo(self), claude_dir(self)
+        for cmd in ('f=a; f=b; git commit -F "$f"', 'git commit -F "$f"', 'f=$(mktemp); git commit -F "$f"',
+                    'if true; then f=n.txt; fi; git commit -F "$f"', 'f=n.txt; read f; git commit -F "$f"',
+                    'f=n.txt || true; git commit -F "$f"', 'for f in n.txt; do git commit -F "$f"; done'):
+            with self.subTest(cmd):
+                self.assertIn("is named at run time; pass a plain path", bash(cmd, r, claude).deny)
+
+    def test_more_variables_that_do_not_qualify(self):
+        r, claude = repo(self), claude_dir(self)
+        write(r, "n.txt", "fix: x")
+        for cmd in ('git commit -F "$f"; f=n.txt', 'f=n.txt; f+=x; git commit -F "$f"',
+                    'f=n.txt; export f; git commit -F "$f"',
+                    'f=n.txt; unset f; git commit -F "$f"', 'f=n.txt; eval true; git commit -F "$f"',
+                    'f=n.txt; source x.sh; git commit -F "$f"', 'f=n.txt; mapfile f < x; git commit -F "$f"',
+                    'f=n.txt; printf -v f x; git commit -F "$f"', 'f=n.txt; declare -n g=f; git commit -F "$f"',
+                    'f=n.txt; : "${f:=x}"; git commit -F "$f"', 'f=n.txt; (( f = 1 )); git commit -F "$f"',
+                    'f=n.txt; f() { f=x; }; git commit -F "$f"', 'f=n.txt | true; git commit -F "$f"',
+                    'f=n.txt & git commit -F "$f"', 'f=n.txt; git commit -F "$f" | cat',
+                    'f=n.txt; { git commit -F "$f"; }', 'f=n.txt; bash -c \'git commit -F "$f"\'',
+                    'f=n.txt; $X; git commit -F "$f"', 'f=n.txt; read "$v"; git commit -F "$f"',
+                    'IFS=.; f=n.txt; git commit -F $f', 'f="n.txt x"; git commit -F $f'):
+            with self.subTest(cmd):
+                self.assertUnreadable(bash(cmd, r, claude), RUN_TIME_FILE)

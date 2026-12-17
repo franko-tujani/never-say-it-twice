@@ -1,9 +1,10 @@
 """One Parable word as the program gets it: its text with the quoting removed, and whether that is exact.
 
 A word is exact when it is made only of literal text, single quotes, double quotes, $'...' and backslashes,
-a leading ~ or ~/, and $HOME or ${HOME}. Anything else (a substitution, a variable, arithmetic, $"...", an
-unquoted glob or brace expansion) makes it not exact, and its text is then its source. One exception: a word
-that is a double-quoted "$(cat <<'EOF' ... EOF)" with an exact heredoc is that heredoc's body.
+a leading ~ or ~/, $HOME or ${HOME}, and $NAME or ${NAME} of a variable the reader knows. Anything else (a
+substitution, another variable, arithmetic, $"...", an unquoted glob or brace expansion) makes it not exact,
+and its text is then its source. One exception: a word that is a double-quoted "$(cat <<'EOF' ... EOF)" with
+an exact heredoc is that heredoc's body.
 heredoc_text gives a heredoc's body and whether it is exact. Ports what Go's shell/words.go keeps for
 voice; globs and brace expansions are not exact here, as the spec says.
 """
@@ -27,14 +28,14 @@ class _NotExact(Exception):
 
 
 def unquote(word, home: str, values: Mapping[str, str]) -> Tuple[str, bool]:
-    """A Parable Word -> (text, exact). Not exact: text is word.value. `values` holds known variables
-    (Task 5; not read yet)."""
+    """A Parable Word -> (text, exact). Not exact: text is word.value. `values` holds the variables set to
+    plain text that the reader knows at this word."""
     src = word.value
     body = _cat_heredoc(word)
     if body is not None:
         return body, True
     try:
-        return _Reader(src, home).text(), True
+        return _Reader(src, home, values).text(), True
     except _NotExact:
         return src, False
 
@@ -105,8 +106,8 @@ def _delimiter(src: str) -> Optional[str]:
 
 
 class _Reader:
-    def __init__(self, src: str, home: str):
-        self.s, self.home, self.i = src, home, 0
+    def __init__(self, src: str, home: str, values: Mapping[str, str] = {}):
+        self.s, self.home, self.values, self.i = src, home, values, 0
         self.out: List[str] = []
         self.braces: List[bool] = []  # per unquoted { still open: whether a , or .. came after it
 
@@ -185,11 +186,15 @@ class _Reader:
             self.i += 1
             return
         name = self._plain_param()
-        if name != "HOME" or not self.home:
+        if name in self.values:
+            value = self.values[name]
+        elif name == "HOME" and self.home:
+            value = self.home
+        else:
             raise _NotExact
-        if not quoted and any(ch in SPLIT_CHARS for ch in self.home):
-            raise _NotExact
-        self.out.append(self.home)
+        if not quoted and (value == "" or any(ch in SPLIT_CHARS for ch in value)):
+            raise _NotExact  # unquoted, it may become no word or other words
+        self.out.append(value)
 
     def _plain_param(self) -> Optional[str]:
         """$NAME or ${NAME} at self.i: the name, with self.i past it; None for anything else."""

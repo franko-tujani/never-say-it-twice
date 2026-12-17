@@ -164,8 +164,8 @@ class TestHeredocAndFileBodies(Base):
     def test_a_missing_file_is_refused(self):
         r = repo(self)
         a = bash("gh pr comment 5 -F missing.md", r, claude_dir(self))
-        self.assertUnreadable(a, "`gh pr comment` -F: the file %s/missing.md cannot be read: "
-                                 "no such file or directory" % r)
+        self.assertUnreadable(a, "`gh pr comment` -F: the file %s/missing.md cannot be read: "  # Go's os.ReadFile error
+                                 "open %s/missing.md: no such file or directory" % (r, r))
         write(r, "missing.md", "done")
         self.assertAllowed(bash("gh pr comment 5 -F missing.md", r, claude_dir(self)))
 

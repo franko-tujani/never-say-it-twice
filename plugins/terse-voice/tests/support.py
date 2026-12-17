@@ -70,14 +70,17 @@ class Answer:
     stderr: str
 
 
-def run_hook(payload: dict, claude: Path, stdin: Optional[str] = None) -> Answer:
-    """Run the real terse-voice.py hook with payload as JSON on stdin (or stdin as given, verbatim).
-    Whatever it prints on stdout must be a deny answer."""
+def run_hook(payload: dict, claude: Path, stdin: Optional[str] = None, path: Optional[str] = None) -> Answer:
+    """Run the real terse-voice.py hook with payload as JSON on stdin (or stdin as given, verbatim), with
+    PATH set to path when given. Whatever it prints on stdout must be a deny answer."""
     home = tempfile.TemporaryDirectory()
     try:
         data = json.dumps(payload) if stdin is None else stdin
+        env = env_for(home.name, claude)
+        if path is not None:
+            env["PATH"] = path
         proc = subprocess.run([sys.executable, str(SCRIPT), "hook"], input=data.encode("utf-8"),
-                              capture_output=True, cwd=str(claude), env=env_for(home.name, claude))
+                              capture_output=True, cwd=str(claude), env=env)
     finally:
         home.cleanup()
     out, err = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
@@ -90,10 +93,10 @@ def run_hook(payload: dict, claude: Path, stdin: Optional[str] = None) -> Answer
     return Answer(proc.returncode, deny, err)
 
 
-def bash(command: str, cwd: Path, claude: Path, session: str = "s1") -> Answer:
-    """The hook on a Bash call of command, run in cwd."""
+def bash(command: str, cwd: Path, claude: Path, session: str = "s1", path: Optional[str] = None) -> Answer:
+    """The hook on a Bash call of command, run in cwd; path is the PATH the hook runs with."""
     return run_hook({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
-                     "cwd": str(cwd), "session_id": session}, claude)
+                     "cwd": str(cwd), "session_id": session}, claude, path=path)
 
 
 def edit(tool: str, path: str, cwd: Path, claude: Path) -> Answer:
