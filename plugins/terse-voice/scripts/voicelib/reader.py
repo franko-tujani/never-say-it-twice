@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from voicelib.posts import GIT_VALUE_OPTS
 from voicelib.variables import ASSIGNMENT, WRAPPERS, known_variables
 from voicelib.words import heredoc_text, unquote
 
 MAX_DEPTH = 5  # scripts, substitutions and function calls read inside each other
-MAX_REREADS = 32  # function bodies read again for a stdin source, per command
+MAX_REREADS = 32  # function bodies read again where they are called, per command
+MOVERS = ("cd", "pushd", "popd")
 SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
 SUDO_VALUE_OPTS = ("-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "-T", "--user", "--group", "--host",
                    "--prompt", "--close-from", "--role", "--type", "--other-user", "--command-timeout")
@@ -47,6 +48,11 @@ class Call:
 
 class Unparsable(Exception):
     """Parable's ParseError or MatchedPairError: bash rejects the command too."""
+
+
+class ReadLimit(Exception):
+    """The reader ran out of a budget (depth, re-reads): it cannot say what the command posts. The message
+    holds no text of the command."""
 
 
 def parse_source(command: str) -> list:
@@ -114,9 +120,9 @@ def _is_top(chain: Chain) -> bool:
 
 @dataclass
 class _Func:
+    name: str
     body: object
     dir: Optional[str]  # the directory its body was read in
-    moved: bool = False  # a read of its body moved the directory
 
 
 class _Walker:
@@ -159,10 +165,8 @@ class _Walker:
         elif kind == "Coproc":
             self.node(node.command, replace(st, shell=_Shell(st.shell.dir), top=False))
         elif kind == "Function":  # read where it is defined; again where it is called elsewhere or with stdin
-            fn = self.funcs[node.name] = _Func(node.body, st.shell.dir)
-            inner = replace(st, shell=_Shell(st.shell.dir), top=False)
-            self.node(node.body, inner)
-            fn.moved = fn.moved or inner.shell.dir != fn.dir
+            self.funcs[node.name] = _Func(node.name, node.body, st.shell.dir)
+            self.node(node.body, replace(st, shell=_Shell(st.shell.dir), top=False))
         elif hasattr(node, "redirects") and kind not in ("ArithmeticCommand", "ConditionalExpr"):
             self.compound(kind, node, replace(st, stdin=self.stdin(node.redirects, st)))
         # Empty, Comment, (( )) and [[ ]] are not read
@@ -192,26 +196,47 @@ class _Walker:
             st.shell.dir = None
 
     def loop(self, kind: str, node, st: _State) -> None:
-        """A loop. When its condition or body moves the directory, a later pass runs elsewhere: its calls
-        are read again with the directory unknown, in place of those read from the start."""
+        """A loop, read once. When its condition or body may move the directory, a later pass runs
+        elsewhere, so it is read from an unknown directory: only an absolute cd makes it known again."""
         for word in getattr(node, "words", None) or []:
             self.substitutions(word, st)
-        start, calls, rereads = st.shell.dir, len(self.calls), self.rereads
-        once = replace(st, shell=_Shell(start))
-        if kind in ("While", "Until"):
-            self.conditional(node.condition, [node.body], once)
-        else:
-            self.branches(once, [node.body])
-        if once.shell.dir == start or start is None:
-            st.shell.dir = once.shell.dir
-            return
-        del self.calls[calls:]
-        self.rereads = rereads
-        st.shell.dir = None
-        if kind in ("While", "Until"):
-            self.conditional(node.condition, [node.body], st)
+        condition = getattr(node, "condition", None)
+        if self.moves(node.body) or (condition is not None and self.moves(condition)):
+            st.shell.dir = None
+        if condition is not None:
+            self.conditional(condition, [node.body], st)
         else:
             self.branches(st, [node.body])
+
+    def moves(self, node, explored: Optional[Set[str]] = None) -> bool:
+        """Whether node may move this shell's directory: a cd, pushd or popd it runs here, not in a
+        subshell, a pipe or the background, or a call of a function that does. Read from the tree alone;
+        each function's body is looked at once per question."""
+        explored = set() if explored is None else explored
+        kind = type(node).__name__
+        if kind == "Command":
+            words = [w.value for w in node.words]
+            while words and (ASSIGNMENT.match(words[0]) or words[0] in ("command", "builtin")):
+                words = words[1:]
+            if not words:
+                return False
+            fn = self.funcs.get(words[0])
+            if fn is not None:
+                if fn.name in explored:
+                    return False  # already looked at in this question
+                explored.add(fn.name)
+                return self.moves(fn.body, explored)
+            return words[0] in MOVERS
+        if kind == "List":
+            return any(self.moves(n, explored) for chain in _chains([node]) if chain[2] != "&" for n in chain[0])
+        if kind in ("Negation", "Time"):
+            return self.moves(node.pipeline, explored)
+        if kind == "Case":
+            return any(p.body is not None and self.moves(p.body, explored) for p in node.patterns)
+        if kind in ("Subshell", "Function", "Pipeline", "Coproc"):
+            return False  # runs apart, or is only defined
+        return any(getattr(node, a, None) is not None and self.moves(getattr(node, a), explored)
+                   for a in ("condition", "then_body", "else_body", "body"))
 
     def branches(self, st: _State, bodies: list) -> None:
         """Bodies that may or may not run, each from st's directory: after them it is unknown when one
@@ -228,7 +253,7 @@ class _Walker:
     def deeper(self, read: Callable[[], None]) -> None:
         """Read a script, substitution or function body inside this one, at most MAX_DEPTH deep."""
         if self.depth >= MAX_DEPTH:
-            return
+            raise ReadLimit("the command is nested too deeply to read")
         self.depth += 1
         try:
             read()
@@ -326,12 +351,13 @@ class _Walker:
         """A call of a function: its body read again with the call's stdin source, or from a directory
         other than the one it was read in. A body that moves the directory leaves the caller's unknown."""
         here = st.shell.dir
-        if (stdin.kind != "none" or here is None or here != fn.dir) and self.rereads < MAX_REREADS:
+        if stdin.kind != "none" or here is None or here != fn.dir:
+            if self.rereads >= MAX_REREADS:
+                raise ReadLimit("the command calls its functions too many times to read")
             self.rereads += 1
             inner = _State(_Shell(here), stdin=stdin)
             self.deeper(lambda: self.node(fn.body, inner))
-            fn.moved = fn.moved or inner.shell.dir != here
-        if fn.moved:
+        if self.moves(fn.body, {fn.name}):
             st.shell.dir = None
 
     def env(self, words: List[Word], i: int, at: Optional[str]) -> Tuple[int, Optional[str]]:

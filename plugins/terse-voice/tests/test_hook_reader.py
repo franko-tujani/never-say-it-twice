@@ -20,6 +20,14 @@ UNKNOWN_DIR = "is relative to a directory that cannot be worked out; pass an abs
 RUN_TIME_FILE = "is named at run time; pass a plain path"
 
 
+def assertPastALimit(case, a) -> None:
+    """The reader ran out of a budget: situation 1, one line on stderr and exit 1, never a silent allow."""
+    case.assertEqual((a.code, a.deny), (1, None), a.stderr)
+    case.assertEqual(len(a.stderr.splitlines()), 1, a.stderr)
+    case.assertTrue(a.stderr.startswith("terse-voice: "), a.stderr)
+    case.assertNotIn("Traceback", a.stderr)
+
+
 class Dirs(Base):
     def setUp(self):
         self.r = repo(self)
@@ -147,6 +155,22 @@ class TestDirectory(Dirs):
         self.assertDir("for i in 1 2; do cd {out}; git commit -F notes.txt; done", self.out)
         self.assertDir("for i in 1 2; do git commit -F notes.txt; done", self.r)
 
+    def test_nested_moving_loops_are_read_in_time(self):  # fix round 2, N1
+        known, unknown = "git commit -F notes.txt", "git commit -F notes.txt"
+        for _ in range(25):
+            known = "for i in 1; do cd {out}; %s; cd sub; done" % known
+            unknown = "for i in 1; do %s; cd sub; done" % unknown
+        write(self.r, "notes.txt", SHORT["commit"])
+        write(self.out, "notes.txt", LONG["commit"][0])
+        a = bash(known.replace("{out}", str(self.out)), self.r, claude_dir(self), timeout=20)
+        self.assertIn(LONG["commit"][1], a.deny or "")
+        write(self.out, "notes.txt", SHORT["commit"])
+        self.assertAllowed(bash(known.replace("{out}", str(self.out)), self.r, claude_dir(self), timeout=20))
+        self.assertUnreadable(bash(unknown, self.r, claude_dir(self), timeout=20), UNKNOWN_DIR)
+
+    def test_a_function_defined_in_an_unknown_directory_moves_its_caller(self):  # fix round 2, N3
+        self.assertDir('cd "$X"; f() { cd sub; }; cd %s; f; git commit -F notes.txt' % self.r, None)
+
     def test_cd_home(self):
         a = bash("cd ~ && git commit -F notes.txt", self.r, claude_dir(self))
         self.assertUnreadable(a, "/notes.txt: no such file or directory")
@@ -215,7 +239,7 @@ class TestScripts(Dirs):
         self.assertReads(self.r, "true $(true $(true $(true $(true $(git commit -m '{text}')))))", "commit")
         self.assertReads(self.r, "diff <(git commit -m '{text}') x", "commit")
         too_deep = "true $(true $(true $(true $(true $(true $(git commit -m '%s'))))))" % LONG["commit"][0]
-        self.assertAllowed(bash(too_deep, self.r, claude_dir(self)))
+        assertPastALimit(self, bash(too_deep, self.r, claude_dir(self)))  # fix round 2: never skipped
 
     def test_a_script_reads_the_stdin_it_is_given(self):  # Go's TestStdinSource and the hook's stdin rows
         self.assertReads(self.r, "bash -c 'glab mr note 5' < note.md", "comment", "note.md")
@@ -293,11 +317,18 @@ class TestCompoundCommands(Base):
         write(r, "x", LONG["comment"][0])
         wide = "f() { " + "f; " * 50 + "glab mr note 5; }; f < x"
         mutual = "".join("g%d() { %sglab mr note 5; }; " % (i, ("g%d; " % (i % 5 + 1)) * 50) for i in range(1, 6))
-        for cmd in (wide, mutual + "g1 < x"):
+        for cmd in (wide, mutual + "g1 < x"):  # fix round 2: past the limit, a line and exit 1
             start = time.monotonic()
             a = bash(cmd, r, claude_dir(self))
             self.assertLess(time.monotonic() - start, 5)
-            self.assertIn("[comment] 91 words", a.deny or "")
+            assertPastALimit(self, a)
+
+    def test_running_out_of_re_reads_never_skips_a_call(self):  # fix round 2, N3
+        r = repo(self)
+        (r / "sub").mkdir()
+        write(r, "note.md", LONG["comment"][0])
+        cmd = "g() { glab mr note 5; }; cd sub; " + "g; " * 32 + "cd ..; g < note.md"
+        assertPastALimit(self, bash(cmd, r, claude_dir(self)))
 
 
 class TestVariables(Base):
@@ -348,6 +379,7 @@ class TestVariables(Base):
                     'f=n.txt; { git commit -F "$f"; }', 'f=n.txt; bash -c \'git commit -F "$f"\'',
                     'f=n.txt; $X; git commit -F "$f"', 'f=n.txt; read "$v"; git commit -F "$f"',
                     'IFS=.; f=n.txt; git commit -F $f', 'f="n.txt x"; git commit -F $f',
-                    'REPLY=n.txt; read; git commit -F "$REPLY"', 'f=n.txt; getopts ab f; git commit -F "$f"'):
+                    'REPLY=n.txt; read; git commit -F "$REPLY"', 'f=n.txt; getopts ab f; git commit -F "$f"',
+                    'IFS=. x=1; f=n.txt; git commit -F $f'):
             with self.subTest(cmd):
                 self.assertUnreadable(bash(cmd, r, claude), RUN_TIME_FILE)

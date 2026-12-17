@@ -66,11 +66,13 @@ def _command_sets(node, home: str, sets: Dict[str, int], barred: Set[str]) -> bo
     """Count the variables one command assigns and bar those it may set otherwise. False when it may set
     any variable: eval, source, ., a command name that is not exact, or a setter whose name is not."""
     words = list(node.words)
+    names = []
     while words and ASSIGNMENT.match(words[0].value):
-        name = ASSIGNMENT.match(words[0].value).group(1)
-        if name != "IFS" or len(words) == 1:  # IFS= read ...: for that command only
-            sets[name] = sets.get(name, 0) + 1
+        names.append(ASSIGNMENT.match(words[0].value).group(1))
         words = words[1:]
+    for name in names:
+        if name != "IFS" or not words:  # IFS= read ...: for that command only
+            sets[name] = sets.get(name, 0) + 1
     texts = [unquote(w, home, {}) for w in words]
     while texts and texts[0][1] and (os.path.basename(texts[0][0]).lower() in WRAPPERS or texts[0][0].startswith("-")
                                      or ASSIGNMENT.match(texts[0][0]) or texts[0][0][:1].isdigit()):
