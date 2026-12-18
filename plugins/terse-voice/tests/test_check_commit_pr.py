@@ -149,6 +149,10 @@ class TestPRBody(CommitPRCase):
     def test_a_table(self):
         self.assertHas(self.check("pr", "| a | b |\n| --- | --- |"), "table")
 
+    def test_a_run_of_blank_lines_is_checked_in_time(self):  # the table pattern is linear, as Go's RE2 is
+        text = "x" + "\n" * 3000 + "y"
+        self.assertEqual(run_check("pr", text, repo(self), claude_dir(self), timeout=5)[:2], (0, "ok\n"))
+
     def test_more_than_two_notes_bullets(self):
         self.assertHas(self.check("pr", "x\n\n**Notes**\n- a\n- b\n- c\n"), "more than 2 Notes bullets")
 

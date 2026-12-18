@@ -65,7 +65,9 @@ BLOCK_END = re.compile(r"(?i)</(p|li|h[1-6]|tr)>|<br\s*/?>")
 LIST_ITEM = re.compile(r"(?i)<li[^>]*>")
 ANY_TAG = re.compile(r"<[^>]+>")
 MD_HEADING = re.compile(r"(?m)^\s{0,3}#{1,6}\s")
-MD_TABLE = re.compile(r"(?m)^\s*\|?\s*:?-{3,}:?\s*\|")
+# Go's ^\s*\|?\s*:?-{3,}:?\s*\| with the same verdicts, linear in Python's re as in Go's RE2: the leading
+# space stops at a line's end (a match after newlines also matches from the last line's start)
+MD_TABLE = re.compile(r"(?m)^[^\S\n]*(?:\|\s*)?:?-{3,}:?\s*\|")
 MD_BOLD = re.compile(r"(?m)^\s*([-*]\s+|\d+\.\s+)?\*\*[^*\n]{1,60}\*\*\s*[:.]?")
 
 URL_RE = re.compile(r"https?://\S+")

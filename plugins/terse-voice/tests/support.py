@@ -51,13 +51,14 @@ def repo(case: unittest.TestCase, origin: Optional[str] = "git@gitlab.example.co
     return root
 
 
-def run_check(kind: str, text: str, cwd: Path, claude: Path) -> Tuple[int, str, str]:
-    """Run the real terse-voice.py check; returns (exit code, stdout, stderr)."""
+def run_check(kind: str, text: str, cwd: Path, claude: Path,
+              timeout: Optional[float] = None) -> Tuple[int, str, str]:
+    """Run the real terse-voice.py check, killed after timeout seconds; returns (exit code, stdout, stderr)."""
     home = tempfile.TemporaryDirectory()
     try:
         env = env_for(home.name, claude)
         proc = subprocess.run([sys.executable, str(SCRIPT), "check", "--kind", kind], input=text.encode("utf-8"),
-                              capture_output=True, cwd=str(cwd), env=env)
+                              capture_output=True, cwd=str(cwd), env=env, timeout=timeout)
         return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
     finally:
         home.cleanup()
