@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import time
 import unittest
 
@@ -37,6 +38,8 @@ class TestSkipFile(unittest.TestCase):
         self.assertEqual((rec["hook"], rec["checks"], rec["session"], rec["reason"]),
                          ("pre-bash", {"terse-voice": "off"}, "s1", REASON))
         self.assertRegex(rec["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(stat.S_IMODE(os.stat(self.log.parent).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(self.log).st_mode), 0o600)
         self.assertIn("terse-voice:", bash(LONG, self.r, self.claude).deny)  # used up
         self.assertEqual(len(self.records()), 1)
 

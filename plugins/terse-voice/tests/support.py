@@ -33,6 +33,8 @@ def env_for(home: str, claude: Path) -> dict:
     env = dict(os.environ)
     env.update({"CLAUDE_CONFIG_DIR": str(claude), "HOME": home,
                 "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+    if sys.pycache_prefix:  # Apple's python3 keeps it under $HOME: without it each run compiles the stdlib again
+        env["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
     return env
 
 
