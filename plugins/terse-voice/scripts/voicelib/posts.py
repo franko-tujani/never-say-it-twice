@@ -228,8 +228,8 @@ def _stdin_post(call: Call, pat: Pattern, cmd: str, home: str) -> List[Post]:
 
 def _file_text(call: Call, file: str, exact: bool, home: str, base: Optional[str]) -> Tuple[str, str]:
     """What a file flag's value names: stdin for "-", else the file's text, read with bad bytes replaced; a
-    relative path is taken from base, None when it is not known. The second item says what cannot be
-    read."""
+    relative path is taken from base, None when it is not known. A file the command writes is not read: the
+    hook would see it as it was before the command. The second item says what cannot be read."""
     if file in ("-", "/dev/stdin"):
         if call.stdin.kind != "exact":
             return "", STDIN_INEXACT + "; use a quoted heredoc or a file"
@@ -245,6 +245,9 @@ def _file_text(call: Call, file: str, exact: bool, home: str, base: Optional[str
             return "", ("the file %s is relative to a directory that cannot be worked out; pass an absolute path"
                         % _quoted(file))
         file = os.path.normpath(os.path.join(base, file))
+    if os.path.normpath(file) in call.written:
+        return "", ("the file %s is written by this command, and the hook reads files before it runs; "
+                    "write it in an earlier call" % file)
     try:
         with open(file, encoding="utf-8", errors="replace", newline="") as f:
             return f.read(), ""

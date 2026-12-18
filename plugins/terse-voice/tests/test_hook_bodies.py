@@ -182,6 +182,68 @@ class TestHeredocAndFileBodies(Base):
         self.assertIn("[comment] 91 words", bash("cat f | glab mr note 5 -m '%s'" % words(91), r, claude).deny or "")
 
 
+class TestAFileTheCommandWrites(Base):
+    """The hook reads files before the command runs, so a file the same command writes is refused, whatever
+    it holds now; a write to another file leaves the post's file read."""
+
+    WRITTEN = "is written by this command, and the hook reads files before it runs; write it in an earlier call"
+
+    def test_a_heredoc_written_file_is_refused_even_when_a_short_one_is_there(self):
+        r = repo(self)
+        write(r, "body.md", "done")  # stale and short: read now, it would pass
+        cmd = "cat > %s/body.md <<'EOF'\n%s\nEOF\ngh pr create --body-file %s/body.md" % (r, words(121), r)
+        self.assertUnreadable(bash(cmd, r, claude_dir(self)),
+                              "`gh pr create` --body-file: the file %s/body.md %s" % (r, self.WRITTEN))
+        self.assertAllowed(bash("gh pr create --body-file %s/body.md" % r, r, claude_dir(self)))  # its twin
+
+    def test_a_file_named_by_a_variable_is_refused(self):
+        r = repo(self)
+        write(r, "msg.txt", "fix: x")
+        cmd = "F=%s/msg.txt; cat > \"$F\" <<'EOF'\nfix: x\n\n%s\nEOF\ngit commit -F \"$F\"" % (r, words(51))
+        self.assertUnreadable(bash(cmd, r, claude_dir(self)), "the file %s/msg.txt %s" % (r, self.WRITTEN))
+        self.assertAllowed(bash("F=%s/msg.txt; git commit -F \"$F\"" % r, r, claude_dir(self)))
+
+    def test_every_write_redirect_counts(self):
+        r = repo(self)
+        write(r, "notes.txt", "fix: x")
+        for write_it in ("printf x >> notes.txt &&", "printf x > notes.txt;", "printf x >| notes.txt;",
+                         "printf x &> notes.txt;", "printf x &>> notes.txt;", "printf x 2> notes.txt;",
+                         "printf x >& notes.txt;", "true <> notes.txt;", "{ printf x; } > notes.txt;",
+                         "f() { printf x; } > notes.txt; f;",
+                         "(cd /; printf x > %s/notes.txt);" % r, "bash -c 'printf x > notes.txt';"):
+            with self.subTest(write_it):
+                a = bash(write_it + " git commit -F notes.txt", r, claude_dir(self))
+                self.assertUnreadable(a, "the file %s/notes.txt %s" % (r, self.WRITTEN))
+
+    def test_a_write_after_the_post_counts_too(self):
+        r = repo(self)
+        write(r, "notes.txt", "fix: x")
+        a = bash("git commit -F notes.txt && printf x > notes.txt", r, claude_dir(self))
+        self.assertUnreadable(a, "the file %s/notes.txt %s" % (r, self.WRITTEN))
+
+    def test_a_stdin_file_the_command_writes_is_refused(self):
+        r = repo(self)
+        write(r, "note.md", "done")
+        a = bash("printf x > note.md; glab mr note 5 < note.md", r, claude_dir(self))
+        self.assertUnreadable(a, "`glab mr note` (stdin): the file %s/note.md %s" % (r, self.WRITTEN))
+        self.assertAllowed(bash("glab mr note 5 < note.md", r, claude_dir(self)))
+
+    def test_a_write_to_another_file_still_reads(self):
+        r = repo(self)
+        for cmd in ("cat > other.md <<'EOF'\nx\nEOF\ngh pr create --body-file body.md",
+                    "gh pr create --body-file body.md > out.txt 2>&1",
+                    "printf x > \"$(mktemp)\"; gh pr create --body-file %s/body.md" % r,
+                    "printf x > \"$OUT\"; gh pr create --body-file body.md"):
+            with self.subTest(cmd[:40]):
+                self.assertReads(r, cmd, "pr", "body.md")
+
+    def test_a_relative_write_in_an_unknown_directory_is_not_compared(self):
+        r = repo(self)
+        write(r, "body.md", "done")
+        cmd = "cd \"$D\" && printf x > body.md; gh pr create --body-file %s/body.md" % r
+        self.assertAllowed(bash(cmd, r, claude_dir(self)))
+
+
 class TestExtractUnreadableBodies(Base):
     """Go's TestExtractUnreadableBodies, with the refusals of the hook's TestHeredocAndFileBodies."""
 

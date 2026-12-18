@@ -79,6 +79,7 @@ The hook refuses a posting command whose text it cannot know exactly, rather tha
 - a file named at run time;
 - a relative file when the directory cannot be worked out: after a `cd` to a path built at run time, or inside a loop, branch or function that changes directory. The fix is an absolute path;
 - a file that cannot be read;
+- a file the same command writes with a redirect (`cat > body.md <<'EOF'`, then `--body-file body.md` or `< body.md`). The hook reads files before the command runs, so it would read the old text. Write the file in an earlier call;
 - stdin from a pipe, or from a heredoc with substitutions;
 - a flag with no value.
 
@@ -153,6 +154,7 @@ The folder is made with mode 0700 and the file with 0600. The hook deletes the s
 The hook is best effort. It reads the text of the command, not what happens when it runs.
 
 - A command it cannot read as a post: `eval "$x"`, a script file, a program named by a variable, `git rebase --exec`, `fish -c`, `env -S`. These go through unchecked.
+- A file the same command writes with a program (`tee`, `cp`, `sed -i`) or through a redirect to a path built at run time, or relative where the directory cannot be worked out: the hook reads the file as it was before the command.
 - Posts with other commands: `gh issue create`, `gh pr review`, `gh release create`, `git tag -m`, `gh api`, `glab api`.
 - Posts through a connector (MCP tools). Emails and chat messages: the skill covers them, no hook can.
 - A command that the parser rejects, because bash rejects it too.

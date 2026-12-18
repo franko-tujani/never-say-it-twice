@@ -26,6 +26,7 @@ SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
 SUDO_VALUE_OPTS = ("-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "-T", "--user", "--group", "--host",
                    "--prompt", "--close-from", "--role", "--type", "--other-user", "--command-timeout")
 XARGS_VALUE_OPTS = ("-n", "-L", "-P", "-s", "-E", "-d", "-a", "-R", "-S")
+WRITES = (">", ">>", ">|", "&>", "&>>", "<>", ">&")  # the redirects that may write their file
 
 Word = Tuple[str, bool]  # a word's text and whether it is exact
 
@@ -44,6 +45,9 @@ class Call:
     exact: List[bool]
     dir: Optional[str]  # None: unknown
     stdin: Stdin
+    # every file a redirect anywhere in the command writes (exact, absolute), shared by its calls: filled
+    # by the end of the walk, so a write after the call counts too
+    written: Set[str] = field(default_factory=set)
 
 
 class Unparsable(Exception):
@@ -139,6 +143,7 @@ class _Walker:
         self.scripts: Dict[str, Optional[list]] = {}  # a script's text -> its nodes, None when unparsable
         self.movers: Dict[str, bool] = {}  # a function name -> whether a call of it may move the caller
         self.calls: List[Call] = []
+        self.written: Set[str] = set()  # the files the command's redirects write: Call.written
 
     def chain(self, chain: Chain, st: _State, top_level: bool = False) -> None:
         cmds, ops, end = chain
@@ -172,6 +177,7 @@ class _Walker:
         elif kind == "Function":  # read where it is defined; a call reads it where it may run
             self.body(node.body, st.shell.dir, self.stdin([], st), called=False)
         elif hasattr(node, "redirects") and kind not in ("ArithmeticCommand", "ConditionalExpr"):
+            self.writes(node.redirects, st, self.values(st))
             self.compound(kind, node, replace(st, stdin=self.stdin(node.redirects, st)))
         # Empty, Comment, (( )) and [[ ]] are not read
 
@@ -336,11 +342,16 @@ class _Walker:
                 self.chain(chain, st)
         self.deeper(walk)
 
+    def values(self, st: _State) -> Dict[str, str]:
+        """The variables known where st is: set to plain text at the top, above the statement walked."""
+        return {n: text for n, (at, text) in self.known.items() if at < self.pos} if st.top else {}
+
     def command(self, node, st: _State) -> None:
-        values = {n: text for n, (at, text) in self.known.items() if at < self.pos} if st.top else {}
+        values = self.values(st)
         targets = [r.target for r in node.redirects or [] if type(r).__name__ == "Redirect"]
         for word in list(node.words) + targets:  # bash runs them before the command
             self.substitutions(word, st)
+        self.writes(node.redirects, st, values)
         self.simple(self.words(node, values), self.stdin(node.redirects, st, values), st)
 
     def words(self, node, values: Dict[str, str]) -> List[Word]:
@@ -401,7 +412,7 @@ class _Walker:
             return
         if name == "git":
             at = self.git_dir(words, at)
-        self.calls.append(Call(argv=argv, exact=exact, dir=at, stdin=stdin))
+        self.calls.append(Call(argv=argv, exact=exact, dir=at, stdin=stdin, written=self.written))
         if fed:
             return  # a script or function xargs runs is not read
         if name in SHELLS:  # a child: it moves nothing here
@@ -560,16 +571,34 @@ class _Walker:
                     text, ok = unquote(r.target, self.home, values)
                     own = Stdin("exact", text=text + "\n") if ok else Stdin("inexact")
                 elif op == "<" and not r.target.value.startswith("&"):  # <&3 and <&- copy or close
-                    path, ok = unquote(r.target, self.home, values)
-                    if ok and st.shell.dir is not None and not path.startswith("~/"):
-                        path = os.path.join(st.shell.dir, path)  # bash opens it here; relative when that is unknown
-                    own = Stdin("file", path=os.path.normpath(path) if ok and os.path.isabs(path) else path,
-                                path_exact=ok)
+                    path, ok = self.target(r.target, st, values)
+                    own = Stdin("file", path=path, path_exact=ok)
         if own is not None:
             return own
         if st.stdin.kind != "none":
             return st.stdin
         return Stdin("inexact") if st.piped else Stdin()
+
+    def writes(self, redirects, st: _State, values: Dict[str, str]) -> None:
+        """Add the files redirects write to self.written. A target that is not exact, or relative where the
+        directory is unknown, cannot be compared and is left out."""
+        for r in redirects or []:
+            if type(r).__name__ != "Redirect":
+                continue
+            op, target = _split_fd(r.op)[1], r.target.value
+            if op not in WRITES or target.startswith("&") or (op == ">&" and (target.isdigit() or target == "-")):
+                continue  # >&2, 2>&1 and >&- copy or close a descriptor
+            path, ok = self.target(r.target, st, values)
+            if ok and os.path.isabs(path):
+                self.written.add(path)
+
+    def target(self, word, st: _State, values: Dict[str, str]) -> Tuple[str, bool]:
+        """A redirect's file and whether it is exact. Bash opens it in the shell's directory: absolute and
+        normalised when exact and that is known; else as written."""
+        path, ok = unquote(word, self.home, values)
+        if ok and st.shell.dir is not None and not path.startswith("~/"):
+            path = os.path.join(st.shell.dir, path)
+        return (os.path.normpath(path) if ok and os.path.isabs(path) else path), ok
 
 
 def _builtin(argv0: str, ext: bool) -> bool:
