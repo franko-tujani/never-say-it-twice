@@ -494,3 +494,62 @@ or a bug to fix. The counts go into an "As built" section of this document; no c
 14. Parable is pinned at the commit that was measured, from `src/`, not the v0.1.0 release file.
 15. The entry script is named `terse-voice.py`, so `usage-review` finds the rule without an owners entry.
 16. The guard's path rules and the absolute `<path>` in messages.
+
+## As built
+
+### The comparison with Go
+
+Run once by hand on 2026-12-18, outside the repo, as Tests says. Go is `shell.ReadWith` and
+`voice.Extract` at `3a606ad`, with GitHub's, GitLab's and Jira's posting patterns. The plugin is
+`reader.read` and `posts.posts`. Each side gave, per command, the posts as kind, error or not, and a
+SHA-256 of the text.
+
+- The corpus: 37,594 distinct Bash commands in the last 60 days of transcripts, of which 15,373 name
+  `git`, `gh`, `glab` or `acli`. 1,523 of them post something.
+- The same posts on both sides: 15,360. Different: 13.
+- Variables (this document): 7. The variable is known, but the post is in a pipeline
+  (`… --body-file $F/notes.txt | tail -1`), so its file is named at run time. The plugin is stricter.
+- Functions read again where they are called (a ruling of the build, below): 2. A function called where
+  the directory is unknown is read again there, so the plugin finds one more post. Every one of these
+  posts is text built at run time, so the verdict is the same. The plugin reads more.
+- The parser: 4. Go's parser rejects zsh's `${=x}` and `${(f)x}`; bash and Parable parse them. The
+  plugin reads them and finds no post in them. The plugin reads more.
+- The same posts but another reason for the refusal: 8. In 7, the variable rule above. In 1, the
+  directory after an `&&` list that begins with `cd` is unknown, as Directory says. Go keeps the
+  directory that first `cd` gave, so the "As in Go" there holds only for a change later in the list.
+  The plugin is stricter.
+- Neither side hit a limit or an exception. Parable rejects 6 of the commands; Go rejects those 6 and the
+  4 above.
+- 101 posts name a file that is gone. Both sides fail to read it at the same path, so its text was not
+  compared.
+- Bugs found: none. Open: none.
+
+### Where the build went past this document
+
+- The prefilter ignores letter case, as the table matches programs.
+- A message about a word that is not exact shows the word as written, not Go's `%q`.
+- A file that cannot be read gives Go's wording: `open <path>: <reason>`.
+- A payload that is not JSON is situation 1. A JSON payload with no command allows silently.
+- The config file is read only when the command holds a commit or a pr post.
+- The variables pass is its own module, `variables.py`. It bars a variable by the literal name before
+  `=`. A setter whose name is not literal, a command name that is not exact, `eval`, `source`, `.` and a
+  statement that sets `IFS` bar every variable. A prefix `IFS=` bars nothing.
+- An unquoted empty value is not exact. Arithmetic that names a variable bars it.
+- The mixed `"text $(cat <<'EOF' …)"` form is not read.
+- A heredoc or redirect on an fd other than 0 is not stdin.
+- On the right of a pipe, stdin is the pipe, even inside a block with its own redirect.
+- A relative `< file` is resolved where the shell opens it: the shell's directory at the redirect.
+- A function body is read again where it is called from another directory or with another stdin, once
+  per such pair. A call of a name reads every body defined under it, in exact `eval` scripts too.
+- A function, a loop or a branch condition that may move the directory makes it unknown after it. A loop
+  that may move it reads its calls with the directory unknown.
+- An exact `eval` runs in the caller's shell, so its `cd` moves the caller. An `eval` run by a program
+  (`sudo eval`) is a child. An `eval` or a command name that is not exact moves nothing.
+- The word `time` after `command`, an assignment, a backslash or in quotes is the program, not the
+  keyword.
+- Reading past the reader's limits (5 deep, 32 contexts of re-read bodies) ends as a visible failure,
+  exit 1, not a silent skip. So does Parable's `RecursionError` on very deep nesting.
+- `git rebase --exec`, `git bisect run`, `git submodule foreach`, `fish -c` and `env -S` are not read.
+  Go reads them.
+
+The real session: see below.
