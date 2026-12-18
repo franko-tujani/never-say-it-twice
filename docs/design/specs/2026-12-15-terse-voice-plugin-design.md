@@ -552,4 +552,43 @@ SHA-256 of the text.
 - `git rebase --exec`, `git bisect run`, `git submodule foreach`, `fish -c` and `env -S` are not read.
   Go reads them.
 
-The real session: see below.
+### The real session
+
+Run once on 2026-12-18 with Claude Code 2.1.336, in a throwaway git project outside the home folder,
+with the real plugin files. It differs from the plan's Step 1 in four ways:
+
+- Headless: `claude -p` with `--plugin-dir` and `--setting-sources project,local`, one conversation
+  resumed across the steps. A throwaway `CLAUDE_CONFIG_DIR` is not logged in, so the session used the real
+  login.
+- A `python3` shim first on the session's `PATH` set `CLAUDE_CONFIG_DIR` to `<trial>/claude` for the
+  plugin's script only.
+- A script created the skip file, in place of the person's `! touch`.
+- `usage.py` ran on `<trial>/claude`, built from the trial's transcript and the plugin's usage log.
+
+What each step showed:
+
+- A. A commit with a 60-word body was refused: `terse-voice: this reads verbose or AI-generated.`, with
+  `[commit] body is 60 words, max 50` and the skip file under `<trial>/claude`. No commit was made. Claude
+  saw it as a tool result `PreToolUse:Bash hook error: terse-voice: …`. The transcript kept it as that
+  tool result, with `permissionDecision` `reject` from `hook`, and no hook attachment.
+- B. With the skip file created, the same command made the commit. The file was gone, and
+  `usage/terse-voice.jsonl` had one line: `time`, `hook` `pre-bash`, `checks` `{"terse-voice": "off"}`,
+  `session` and `reason` `[commit] body is 60 words, max 50; keep only the why, in a line or two`. No word
+  of the message. Folder 0700, file 0600.
+- C. Claude's `touch` of the skip file and its Write of it were both refused with `terse-voice: only the
+  person creates the skip file; ask them to run "! touch <path>".` The file did not exist afterwards.
+- D. With `terse-voice.json` holding `{`, a clean commit went through. The hook wrote `terse-voice:
+  terse-voice.json: is not valid JSON` and exited 1. Claude and the default stream output showed nothing.
+  `--include-hook-events` showed a `hook_response` with `outcome` `error`. The transcript kept a
+  `hook_non_blocking_error` attachment with the stderr, `exitCode` 1 and the unexpanded command.
+- E. `usage.py` put the three refusals of A and C on the row `PreToolUse command -v python3 || exit 0;
+  python3 terse-voice.py hook` (blocks 3, rule `terse-voice` 3, errors 2 from D), and the skip of B on
+  `pre-bash terse-voice` (1 override, with its reason). No `owners.json`.
+
+E holds only because D's failures are in the window. A hook that refuses or passes silently leaves no
+hook record, so `usage.py` learns of a plugin's hook only from a failure or a timeout. Run on the same
+transcript cut before D, the refusals went to `PreToolUse:Bash unattributed` (2) and
+`PreToolUse:Write unattributed` (1). An `owners.json` entry did not change that.
+
+Not observed: what an interactive session shows for a refusal or a failure, an exception in the script,
+a timeout, and a skip file older than ten minutes.
