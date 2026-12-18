@@ -3,15 +3,35 @@ that cannot be read, the problems. Ports Go's hook/voice.go (voiceCalls, voiceSc
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Tuple
 
 from voicelib import check as checks
-from voicelib import config, posts
+from voicelib import config, posts, skip
 
 if TYPE_CHECKING:
     from voicelib.reader import Call
 
-SKIP_FILE = ".terse-skip"
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+
+def _guard(payload: dict, claude: Path) -> Optional[str]:
+    """The refusal when Claude's call would create or change the skip file; only the person does."""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    tool = payload.get("tool_name")
+    if tool == "Bash":
+        command = tool_input.get("command")
+        hit = isinstance(command, str) and skip.names_skip(command)
+    elif tool in EDIT_TOOLS:
+        path, cwd = tool_input.get(EDIT_TOOLS[tool]), payload.get("cwd")
+        hit = isinstance(path, str) and skip.is_skip_file(claude, path, cwd if isinstance(cwd, str) else None)
+    else:
+        return None
+    if not hit:
+        return None
+    return 'terse-voice: only the person creates the skip file; ask them to run "! touch %s".' % skip.skip_path(claude)
 
 
 def _command(payload: dict) -> Optional[str]:
@@ -66,6 +86,10 @@ class _Rules:
 
 def run(payload: dict, env: Mapping[str, str], now: float) -> Tuple[Optional[str], Optional[str]]:
     """(reason to refuse with, warning for stderr); (None, None) allows silently."""
+    claude = config.claude_dir(env)
+    guarded = _guard(payload, claude)
+    if guarded is not None:
+        return guarded, None
     command = _command(payload)
     # the prefilter only saves loading the parser: without letter case, as programs are matched
     if command is None or not any(p in command.lower() for p in posts.PROGRAMS):
@@ -92,4 +116,8 @@ def run(payload: dict, env: Mapping[str, str], now: float) -> Tuple[Optional[str
             problems += ["[%s] %s" % (post.kind, p) for p in checks.check(post.kind, post.text, rule)]
     if not problems:
         return None, rules.warning
-    return _refusal(problems, str(config.claude_dir(env) / SKIP_FILE)), rules.warning
+    if skip.use_skip(claude, now):
+        session = payload.get("session_id")
+        skip.record(claude, session if isinstance(session, str) else "", problems, now)
+        return None, rules.warning
+    return _refusal(problems, str(skip.skip_path(claude))), rules.warning
