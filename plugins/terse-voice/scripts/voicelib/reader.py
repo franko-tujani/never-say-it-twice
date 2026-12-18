@@ -193,7 +193,7 @@ class _Walker:
         elif kind == "If":
             self.conditional(node.condition, [node.then_body, node.else_body], st)
         elif kind in ("While", "Until", "For", "Select", "ForArith"):
-            self.loop(kind, node, st)
+            self.loop(node, st)
 
     def conditional(self, condition, bodies: list, st: _State) -> None:
         """A condition and the bodies it may run: a condition that moves the directory is part of the
@@ -205,7 +205,7 @@ class _Walker:
         if moved:
             st.shell.dir = None
 
-    def loop(self, kind: str, node, st: _State) -> None:
+    def loop(self, node, st: _State) -> None:
         """A loop, read once. When its condition or body may move the directory, a later pass runs
         elsewhere, so it is read from an unknown directory: only an absolute cd makes it known again."""
         for word in getattr(node, "words", None) or []:
@@ -419,10 +419,10 @@ class _Walker:
             found = _shell_script(argv[1:])
             if found is not None and exact[found[0] + 1]:
                 self.script(found[1], _State(_Shell(at), stdin=stdin))
-        elif name == "eval" and _eval_script(words[1:]) is not None:
+        elif name == "eval" and (text := _eval_script(words[1:])) is not None:
             # the builtin runs it in this shell, where its cd moves it; a program named eval is a child
             mine = replace(st, stdin=stdin, piped=False, top=False)
-            self.script(" ".join(argv[1:]), mine if _builtin(argv[0], ext) else _State(_Shell(at), stdin=stdin))
+            self.script(text, mine if _builtin(argv[0], ext) else _State(_Shell(at), stdin=stdin))
         self.call(argv[0], stdin, st)
 
     def call(self, name: str, stdin: Stdin, st: _State) -> None:

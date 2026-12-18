@@ -5,10 +5,9 @@ Ports Go's config.ParseOrigin and Scope.Project, and the hook's repoInScope and 
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
-from typing import List, Mapping, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from voicelib.check import PRTemplate, Rule
 
@@ -21,14 +20,6 @@ Rules = List[Tuple[List[Match], Rule]]
 
 class ConfigError(Exception):
     """str() names the file and what is wrong, on one line."""
-
-
-def claude_dir(env: Mapping[str, str]) -> Path:
-    """$CLAUDE_CONFIG_DIR, else ~/.claude."""
-    custom = env.get("CLAUDE_CONFIG_DIR")
-    if custom:
-        return Path(custom)
-    return Path(os.path.expanduser("~")) / ".claude"
 
 
 def _names(value: object, where: str) -> Tuple[str, ...]:

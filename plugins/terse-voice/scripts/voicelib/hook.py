@@ -1,18 +1,25 @@
 """The PreToolUse hook's steps, in the spec's order: the prefilter, the reading, each post's rule, the texts
-that cannot be read, the problems. Ports Go's hook/voice.go (voiceCalls, voiceScope, voiceAnswer)."""
+that cannot be read, the problems. Ports Go's hook/voice.go (voiceCalls, voiceScope, voiceAnswer).
+
+The hook runs before every Bash and edit call, and most end at the guard or the prefilter. So this module
+loads only skip at first; the check, the config, the posting table and the reader load after the prefilter.
+"""
 from __future__ import annotations
 
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Tuple
 
-from voicelib import check as checks
-from voicelib import config, posts, skip
+from voicelib import skip
 
 if TYPE_CHECKING:
+    from voicelib import check as checks
+    from voicelib import config
     from voicelib.reader import Call
 
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+# the programs of posts.TABLE and git commit: a command that names none of them posts nothing
+PROGRAMS = ("git", "gh", "glab", "acli")
 
 
 def _guard(payload: dict, claude: Path) -> Optional[str]:
@@ -47,11 +54,11 @@ def _command(payload: dict) -> Optional[str]:
     return command
 
 
-def _refusal(problems: List[str], skip: str) -> str:
+def _refusal(problems: List[str], path: str) -> str:
     return ("terse-voice: this reads verbose or AI-generated. Rewrite it per the terse-voice skill, show the new "
             "draft, then post. Problems: " + "; ".join(problems) + "." +
             ' Only if the user explicitly said to post this exact long text as is: ask them to run "! touch %s", '
-            "then retry." % skip)
+            "then retry." % path)
 
 
 class _Rules:
@@ -65,9 +72,11 @@ class _Rules:
         self.origins: Dict[str, Optional[str]] = {}
 
     def rule(self, call: Call) -> Optional[checks.Rule]:
+        from voicelib import config, posts
+
         if self.rules is None:
             try:
-                self.rules = config.load_rules(config.claude_dir(self.env))
+                self.rules = config.load_rules(skip.claude_dir(self.env))
             except config.ConfigError as e:
                 self.rules, self.warning = [], str(e)
         if not self.rules:
@@ -86,19 +95,19 @@ class _Rules:
 
 def run(payload: dict, env: Mapping[str, str], now: float) -> Tuple[Optional[str], Optional[str]]:
     """(reason to refuse with, warning for stderr); (None, None) allows silently."""
-    claude = config.claude_dir(env)
+    claude = skip.claude_dir(env)
     guarded = _guard(payload, claude)
     if guarded is not None:
         return guarded, None
     command = _command(payload)
-    # the prefilter only saves loading the parser: without letter case, as programs are matched
-    if command is None or not any(p in command.lower() for p in posts.PROGRAMS):
+    # the prefilter saves loading the parser and the rest: without letter case, as programs are matched
+    if command is None or not any(p in command.lower() for p in PROGRAMS):
         return None, None
     cwd = payload.get("cwd")
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
         return None, None
 
-    from voicelib import reader  # after the prefilter: reading may load the parser
+    from voicelib import check as checks, posts, reader  # after the prefilter: reading may load the parser
 
     home = env.get("HOME", "")
     try:

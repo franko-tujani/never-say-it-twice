@@ -1,15 +1,17 @@
 """The commands of terse-voice.py, `hook` and `check`: their exit codes, and the catch-all that turns any
-exception into one line on stderr and exit 1."""
+exception into one line on stderr and exit 1. The check and the config load where they are used, so the
+hook's guard and prefilter do without them."""
 from __future__ import annotations
 
 import json
 import os
 import time
-from typing import List, Mapping, Optional, TextIO
+from typing import TYPE_CHECKING, List, Mapping, Optional, TextIO
 
-from voicelib import check as checks
-from voicelib import config
-from voicelib import hook
+from voicelib import hook, skip
+
+if TYPE_CHECKING:
+    from voicelib import check as checks
 
 USAGE = "usage: terse-voice.py check --kind comment|description|pr|commit < draft"  # `hook` is Claude Code's
 KINDS = ("comment", "description", "pr", "commit")
@@ -26,8 +28,10 @@ def _rule(kind: str, env: Mapping[str, str], stderr: TextIO) -> Optional[checks.
     A bad file is one line on stderr and no rule."""
     if kind not in ("commit", "pr"):
         return None
+    from voicelib import config
+
     try:
-        rules = config.load_rules(config.claude_dir(env))
+        rules = config.load_rules(skip.claude_dir(env))
     except config.ConfigError as e:
         stderr.write("terse-voice: %s\n" % e)
         return None
@@ -72,6 +76,8 @@ def _hook(stdin: TextIO, stdout: TextIO, stderr: TextIO, env: Mapping[str, str])
 
 
 def _check(kind: str, stdin: TextIO, stdout: TextIO, stderr: TextIO, env: Mapping[str, str]) -> int:
+    from voicelib import check as checks
+
     problems = checks.check(kind, stdin.read(), _rule(kind, env, stderr))
     _write(stdout, _report(problems))
     return 1 if problems else 0

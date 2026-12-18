@@ -1,15 +1,25 @@
 """The skip file: the one way past a refusal. Only the person creates it; it lets one post through within ten
-minutes and is recorded for usage-review. Ports Go's voice/skip.go and repo.IsSkipFile."""
+minutes and is recorded for usage-review. Ports Go's voice/skip.go and repo.IsSkipFile.
+
+The guard runs on every call, so this module loads little: datetime only when a record is written."""
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 FRESH_SECONDS = 600
 NAME = ".terse-skip"
+
+
+def claude_dir(env: Mapping[str, str]) -> Path:
+    """The Claude folder, which holds the skip file and terse-voice.json: $CLAUDE_CONFIG_DIR, else
+    ~/.claude."""
+    custom = env.get("CLAUDE_CONFIG_DIR")
+    if custom:
+        return Path(custom)
+    return Path(os.path.expanduser("~")) / ".claude"
 
 
 def skip_path(claude: Path) -> Path:
@@ -50,6 +60,8 @@ def is_skip_file(claude: Path, path: str, cwd: Optional[str]) -> bool:
 def record(claude: Path, session: str, problems: List[str], now: float) -> None:
     """One line in usage/terse-voice.jsonl, in usage-review's log shape. It never raises and never stops the
     post: a record that cannot be written is the one swallowed error that is the requirement."""
+    from datetime import datetime, timezone
+
     when = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     line = json.dumps({"time": when, "hook": "pre-bash", "checks": {"terse-voice": "off"}, "session": session,
                        "reason": "; ".join(problems)}) + "\n"

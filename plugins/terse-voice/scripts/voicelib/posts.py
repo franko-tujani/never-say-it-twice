@@ -9,10 +9,8 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
-if TYPE_CHECKING:  # the hook imports this module before it knows it will read the command
+if TYPE_CHECKING:  # reader imports this module
     from voicelib.reader import Call
-
-PROGRAMS = ("git", "gh", "glab", "acli")
 
 
 @dataclass
