@@ -23,6 +23,8 @@ It needs `python3` 3.9 or newer and no setup. If `python3` is missing, the hook 
 
 Ask Claude to write a commit, a pull request or a comment as you would. The skill tells it the shape and the limit for each kind, to check its draft, and to show you the draft and wait for your go before it posts. When Claude then runs a posting command, the hook checks the text. A text that passes goes through. A text with problems is refused with the list, and Claude rewrites it.
 
+Claude Code's default commit trailer, `Co-Authored-By: Claude …`, is refused as stock AI phrasing, like any `Co-authored-by` line and a plain "Generated with Claude Code" line. With Claude Code's attribution on, each such commit is refused once and rewritten without it. The link form Claude Code puts in a pull request, `Generated with [Claude Code](…)`, is not refused.
+
 ## What it checks
 
 Each post has a kind, and each kind has a limit. A word count leaves out code, links and `@mentions`.
@@ -159,6 +161,7 @@ The hook is best effort. It reads the text of the command, not what happens when
 - Posts with other commands: `gh issue create`, `gh pr review`, `gh release create`, `git tag -m`, `gh api`, `glab api`.
 - Posts through a connector (MCP tools). Emails and chat messages: the skill covers them, no hook can.
 - A command that the parser rejects, because bash rejects it too.
+- A command only zsh accepts (`ls *(.)`): the parser rejects it, so it is not read, but the Bash tool may run it in zsh.
 
 ## The check on its own
 

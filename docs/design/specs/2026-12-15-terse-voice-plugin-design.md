@@ -71,7 +71,8 @@ Macs, and a stranger gets the same thing from `/plugin install terse-voice@never
 - The hook runs before every Bash, Edit, Write, MultiEdit and NotebookEdit call. Python starts in about
   25 ms; that is the floor. Parable adds about 28 ms to import and 1 ms to parse, paid only when a command
   names a posting program.
-- A refusal starts with `terse-voice: `, so `usage-review` counts it under that rule.
+- A refusal starts with `terse-voice: `, so `usage-review` counts it under that rule. (Not so as built:
+  see As built, The real session.)
 - Franko's rules for tests (below, Tests). Pull requests only; nothing is pushed to `main` in any repo.
 
 ## Approaches
@@ -553,6 +554,18 @@ SHA-256 of the text.
   exit 1, not a silent skip. So does Parable's `RecursionError` on very deep nesting.
 - `git rebase --exec`, `git bisect run`, `git submodule foreach`, `fish -c` and `env -S` are not read.
   Go reads them.
+- The hook's command ends in `|| exit 1`. Python exits 2 when the script is gone (a plugin folder removed
+  or changed under an open session), and exit 2 from a `PreToolUse` hook blocks the call. With it a deny
+  and an allow are 0, a failure and a missing script 1.
+- A file the same command writes through a redirect is not read: the hook reads files before the command
+  runs, so it would see the old text. A file flag or a `< file` that names it is refused as a text that
+  cannot be read. The redirects are `>`, `>>`, `>|`, `&>`, `&>>`, `<>` and `>&` to a file; a write anywhere
+  in the command counts, before the post or after it. A target that is not exact, or relative where the
+  directory is unknown, is not compared, and a program's write (`tee`, `cp`, `sed -i`) is not seen. Go
+  has the same gap.
+- The table pattern is `^[^\S\n]*(?:\|\s*)?:?-{3,}:?\s*\|`, not Go's `^\s*\|?\s*:?-{3,}:?\s*\|`. The
+  verdicts are the same, but Go's form backtracks in Python's `re` on a run of blank lines (1,600 took
+  7.8 s, past the hook's timeout); this one is linear, as Go's RE2 is.
 
 ### The real session
 
