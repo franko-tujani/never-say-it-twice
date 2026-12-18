@@ -351,7 +351,8 @@ The script is named `terse-voice.py` for `usage-review`'s sake. A transcript kee
 unexpanded (`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/terse-voice.py" hook`), and about half the refusals
 name no command, so `usage-review` looks for the rule's name, `terse-voice`, in each candidate hook's
 program. With the script so named it finds it and nobody needs an `owners.json` entry. The builder proves
-this once with a real refusal and `usage.py`, before the base drops its entry.
+this once with a real refusal and `usage.py`, before the base drops its entry. (Not so as built: see As
+built, The real session.)
 
 The refusals keep Go's wording:
 
@@ -493,6 +494,7 @@ or a bug to fix. The counts go into an "As built" section of this document; no c
 13. The published skill keeps a pointer to a `terse-voice-examples` skill of the person's own.
 14. Parable is pinned at the commit that was measured, from `src/`, not the v0.1.0 release file.
 15. The entry script is named `terse-voice.py`, so `usage-review` finds the rule without an owners entry.
+    (Not so as built: see As built, The real session.)
 16. The guard's path rules and the absolute `<path>` in messages.
 
 ## As built
@@ -585,10 +587,21 @@ What each step showed:
   python3 terse-voice.py hook` (blocks 3, rule `terse-voice` 3, errors 2 from D), and the skip of B on
   `pre-bash terse-voice` (1 override, with its reason). No `owners.json`.
 
-E holds only because D's failures are in the window. A hook that refuses or passes silently leaves no
-hook record, so `usage.py` learns of a plugin's hook only from a failure or a timeout. Run on the same
-transcript cut before D, the refusals went to `PreToolUse:Bash unattributed` (2) and
-`PreToolUse:Write unattributed` (1). An `owners.json` entry did not change that.
+E holds only because D's failures are in the window. `usage.py` makes a plugin hook's row only from
+the hook's own records. A refusal or a silent pass leaves none, so the row exists only while a failure
+or timeout record of the hook is in the window. Otherwise:
+
+- The refusals land on the `unattributed` rows. Run on the same transcript cut before D, they went to
+  `PreToolUse:Bash unattributed` (2) and `PreToolUse:Write unattributed` (1).
+- With exactly one other candidate hook for that event and tool, `blocked()` gives the refusal to that
+  hook (`collect.py`, "the only hook it could be").
+- An `owners.json` entry does not change it: the entry names text to find in a row's program, and the
+  plugin's hook has no row to find. Tried with `{"terse-voice": "terse-voice"}`: still unattributed.
+
+So the sentence in The hook that nobody needs an `owners.json` entry, and item 15 of Claude's calls, do
+not hold as written. The base must not drop its handling of these refusals on that assumption. The fix
+is open and is Franko's to choose: `usage-review` learns plugin hooks another way, or the hook leaves a
+record on every run, or the rows stay unattributed.
 
 Not observed: what an interactive session shows for a refusal or a failure, an exception in the script,
 a timeout, and a skip file older than ten minutes.
