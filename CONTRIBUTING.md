@@ -4,7 +4,7 @@ Issues and pull requests are welcome. This page says what you need, how to check
 
 ## What you need
 
-- Python 3.9 or newer and git. The plugins and their tests use the standard library only.
+- Python 3.9 or newer and git. The plugins and their tests use the standard library only, apart from terse-voice's one vendored parser.
 - Claude Code, to try a change in a real session.
 
 ## Check a change
@@ -38,7 +38,7 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 
 Every plugin:
 
-- **Standard library only.** No network calls, no model calls.
+- **Standard library only.** No network calls, no model calls. The one exception is the vendored `plugins/terse-voice/scripts/vendor/parable.py`, which is never edited.
 - **Tests run the real script.** See Tests, below.
 
 nsit alone:
@@ -47,6 +47,13 @@ nsit alone:
 - **No text in session files.** No word of a prompt, a proposal or a command. Rule names, booleans and counts are fine.
 - **Any doubt means no approval.** The hook that lets `keep` and `drop` run without a prompt is a security boundary. When it can't be sure, the command goes to Claude Code's own permission prompt.
 - **No rule without a yes.** Nothing is written to a project's rules or `CLAUDE.md` unless the person agreed.
+
+terse-voice alone:
+
+- **Its own failure is open and visible.** An error is one line on stderr and exit 1, and the call goes through. It never refuses a call by crashing.
+- **Text it cannot read exactly is refused.** A post built at run time is not waved through.
+- **No text of a post is written anywhere.** The usage record holds a time, names, a session id and the problems, not a word of a draft or a command.
+- **The vendored parser is never edited.** To update it, follow `plugins/terse-voice/scripts/vendor/README.md`.
 
 ## Tests
 

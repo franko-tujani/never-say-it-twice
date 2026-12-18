@@ -4,7 +4,7 @@
     "name": "Franko Tujani"
   },
   "metadata": {
-    "description": "Claude Code plugins by Franko Tujani: small, standard-library Python, no network calls."
+    "description": "Claude Code plugins by Franko Tujani: small Python, no network calls."
   },
   "plugins": [
     {
@@ -16,6 +16,11 @@
       "name": "usage-review",
       "source": "./plugins/usage-review",
       "description": "Counts how often your Claude Code hooks and skills ran, blocked, failed and were overridden, and proposes what to change."
+    },
+    {
+      "name": "terse-voice",
+      "source": "./plugins/terse-voice",
+      "description": "Keeps what Claude posts under your name short and plain: a skill, a check and a hook on git, gh, glab and acli."
     }
   ]
 }

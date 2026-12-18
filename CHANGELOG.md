@@ -2,6 +2,15 @@
 
 Each entry names its plugin.
 
+## terse-voice 0.1.0, 2026-12-18
+
+- A new plugin. The `terse-voice` skill says how to write what is posted under your name, and `terse-voice.py check` lists what is wrong with a draft.
+- A `PreToolUse` hook checks the text of `git commit`, `gh`, `glab` and `acli` posts before they run and refuses a long or AI-sounding one. Text it cannot read exactly is refused too.
+- An optional `terse-voice.json` in the Claude folder gives a repository a commit subject shape and a pull request template.
+- The person lets one refused post through, within ten minutes, with the skip file in the Claude folder. The hook records it in `usage/terse-voice.jsonl` for usage-review.
+- Its own failure is one line on stderr and exit 1, and the call goes through.
+- It vendors one file, Parable, a bash parser (MIT).
+
 ## usage-review 0.1.0, 2026-12-15
 
 - A new plugin. `usage.py` counts how often Claude Code's hooks and skills ran, blocked, failed and were overridden, from the transcripts and `settings.json`, as a table or JSON. It only reads.

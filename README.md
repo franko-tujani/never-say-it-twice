@@ -1,6 +1,6 @@
 # never-say-it-twice
 
-Claude Code plugins by Franko Tujani. Each one does one job and installs on its own. They are Python 3 standard library, with nothing to build or install, and make no network calls and no model calls: Claude in the session does the judgement, the scripts do the checkable work.
+Claude Code plugins by Franko Tujani. Each one does one job and installs on its own. They are Python 3 standard library (terse-voice also vendors one parser file), with nothing to build or install, and make no network calls and no model calls: Claude in the session does the judgement, the scripts do the checkable work.
 
 ## Add the marketplace
 
@@ -31,6 +31,16 @@ Counts how often your Claude Code hooks and skills ran, blocked, failed and were
 ```
 
 [plugins/usage-review/README.md](plugins/usage-review/README.md) says what it counts, and how your own hooks can report to it.
+
+## terse-voice
+
+Keeps what Claude posts under your name short and plain: commits, pull request descriptions, comments, ticket descriptions. A skill says how to write them, and a hook checks the text of `git`, `gh`, `glab` and `acli` posts and refuses a long or AI-sounding one.
+
+```
+/plugin install terse-voice@never-say-it-twice
+```
+
+[plugins/terse-voice/README.md](plugins/terse-voice/README.md) says what it checks, what it cannot see and how to skip it once.
 
 ## Contributing
 

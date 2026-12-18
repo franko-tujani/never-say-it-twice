@@ -1,0 +1,17 @@
+{
+  "name": "terse-voice",
+  "version": "0.1.0",
+  "description": "Keeps what Claude posts under your name short and plain: a skill, a check and a hook on git, gh, glab and acli.",
+  "author": {
+    "name": "Franko Tujani"
+  },
+  "license": "MIT-0",
+  "repository": "https://github.com/franko-tujani/never-say-it-twice",
+  "homepage": "https://github.com/franko-tujani/never-say-it-twice",
+  "keywords": [
+    "voice",
+    "commits",
+    "pull-requests",
+    "hooks"
+  ]
+}
