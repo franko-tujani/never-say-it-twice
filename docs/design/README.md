@@ -17,3 +17,4 @@ Two things changed after most of them were written:
 | 2026-12-07 | [Project checks, and a trim](specs/2026-12-07-project-checks-and-trim-design.md) | [plan](plans/2026-12-07-project-checks-and-trim.md) |
 | 2026-12-14 | [Keeping a rule through a command](specs/2026-12-14-keep-command-design.md), with an "As built" section | [plan](plans/2026-12-14-keep-command.md) |
 | 2026-12-15 | [The usage-review plugin](specs/2026-12-15-usage-review-plugin-design.md), the first of the workflow plugins | [plan](plans/2026-12-15-usage-review-plugin.md) |
+| 2026-12-15 | [The terse-voice plugin](specs/2026-12-15-terse-voice-plugin-design.md), the second of the workflow plugins | [plan](plans/2026-12-15-terse-voice-plugin.md) |
