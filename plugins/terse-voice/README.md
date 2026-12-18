@@ -129,6 +129,7 @@ Only you create it. The hook refuses a Bash command whose text holds the file's 
 | The plugin itself fails: an error in the script, a payload that is not the expected JSON, a command nested or repeated past the reader's limits (5 levels deep, 32 re-reads of function bodies) | One line on stderr starting `terse-voice: `, exit 1. Claude Code lets the call through. The command is not checked. |
 | `terse-voice.json` is not valid | The defaults check; see the config file above. |
 | No `python3`, or the hook runs past its 10 seconds | The call goes through. A missing `python3` shows nothing. |
+| The plugin's folder is gone under an open session | Python cannot open the script. Exit 1, and the call goes through. |
 | The parser rejects the command | Allowed, silently: bash rejects it too. |
 | The text cannot be read exactly | Refused, with how to fix it. |
 | The hook cannot tell there is a post | Allowed; see "What it cannot see". |
@@ -173,7 +174,7 @@ It prints `ok`, or one `- <problem>` line each and `N problem(s)`. The rule is t
 
 ## Hooks
 
-`hooks/hooks.json` has one `PreToolUse` entry with the matcher `Bash|Edit|Write|MultiEdit|NotebookEdit` and a timeout of 10 seconds. It runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/terse-voice.py" hook` with the payload on stdin, after checking that `python3` exists. In order:
+`hooks/hooks.json` has one `PreToolUse` entry with the matcher `Bash|Edit|Write|MultiEdit|NotebookEdit` and a timeout of 10 seconds. It runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/terse-voice.py" hook || exit 1` with the payload on stdin, after checking that `python3` exists. The `|| exit 1` is there because Python exits 2 when the script is gone, and exit 2 from a `PreToolUse` hook blocks the call. In order:
 
 1. An edit tool: the skip-file guard, then done.
 2. Bash: the skip-file guard.
